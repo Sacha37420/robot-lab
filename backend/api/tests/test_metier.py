@@ -4,6 +4,7 @@ import json
 import os
 from datetime import timedelta
 from unittest import mock
+from urllib.parse import quote
 
 from django.utils import timezone
 
@@ -512,6 +513,12 @@ class PiloteIATests(CasRobot):
                 self.reponse = reponse
                 self.assertEqual(self._etape().status_code, 502)
 
+    def test_execution_terminee_ne_pilote_plus(self):
+        RobotRun.objects.filter(pk=self.run.pk).update(status='success')
+        r = self._etape()
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(self.recus, [])
+
     def test_page_sans_element_aucun_index_acceptable(self):
         self.reponse = {'tool': 'click', 'args': {'index': 0}}
         self.assertEqual(self._etape(page={'title': 'vide'}).status_code, 502)
@@ -680,6 +687,20 @@ class FichiersTelechargesTests(CasRobot):
         self.assertFalse(os.path.exists(os.path.join(self.dossier, 'b.csv')))
         self.assertEqual(self.alice.get(self.base + 'b.csv/').status_code, 404)
         self.assertEqual([f['name'] for f in self.alice.get(self.base).json()], ['a facture.pdf'])
+
+    def test_nom_hostile_echappe_dans_l_en_tete(self):
+        # Le nom vient du site distant : il ne doit ni fermer les guillemets de
+        # `filename` ni ajouter un paramètre à l'en-tête.
+        for nom, attendu in (
+            ('rapport "final".csv', 'attachment; filename="rapport \\"final\\".csv"'),
+            ('facture;x=1 é.pdf', "attachment; filename*=utf-8''facture%3Bx%3D1%20%C3%A9.pdf"),
+        ):
+            with self.subTest(nom=nom):
+                self._ecrire(os.path.join(self.dossier, nom), b'contenu')
+                r = self.alice.get(self.base + quote(nom) + '/')
+                self.assertEqual((r.status_code, r.content), (200, b'contenu'))
+                self.assertEqual(r['Content-Disposition'], attendu)
+                self.assertFalse(os.path.exists(os.path.join(self.dossier, nom)))
 
     def test_sortie_du_dossier_du_run_refusee(self):
         hostiles = ['../secret.txt', f'../{self.autre.id}/voisin.txt', 'lien.txt', 'sous/cache.txt', 'sous',

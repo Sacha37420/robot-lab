@@ -5,6 +5,7 @@ from django.conf import settings
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.http import content_disposition_header
 from rest_framework import viewsets
 from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.permissions import AllowAny
@@ -286,6 +287,11 @@ class AIStepView(APIView):
         if isinstance(run_id, bool) or not str(run_id).isdigit():
             return Response({'detail': 'run_id invalide.'}, status=400)
         run = get_object_or_404(RobotRun, pk=int(run_id))
+        # Une exécution terminée ne pilote plus rien : sans ce contrôle, quiconque
+        # détient la clé du moteur pouvait faire facturer la clé IA de n'importe
+        # quel utilisateur en citant l'identifiant d'un ancien run.
+        if run.status != 'running':
+            return Response({'detail': 'Cette exécution est terminée.'}, status=409)
         if not run.ai_provider:
             return Response(
                 {'detail': "Aucun fournisseur IA n'a été choisi pour cette exécution."},
@@ -348,13 +354,15 @@ class RunDownloadView(APIView):
             raise NotFound('Fichier introuvable (ou déjà récupéré).')
 
         payload = path.read_bytes()
-        # Suppression seulement après lecture réussie : un échec de lecture ne
-        # doit pas faire disparaître le fichier sans que personne ne l'ait eu.
-        path.unlink(missing_ok=True)
-
         response = HttpResponse(payload, content_type='application/octet-stream')
-        response['Content-Disposition'] = f'attachment; filename="{path.name}"'
+        # Le nom vient d'un site tiers : guillemets, `;` ou caractères non ASCII
+        # sont échappés ou encodés (RFC 6266) au lieu d'être recopiés dans l'en-tête.
+        response['Content-Disposition'] = content_disposition_header(True, path.name)
         response['Content-Length'] = str(len(payload))
+        # Suppression seulement une fois la réponse prête : un échec de lecture
+        # ou d'en-tête ne doit pas faire disparaître le fichier sans que
+        # personne ne l'ait eu.
+        path.unlink(missing_ok=True)
         return response
 
 
