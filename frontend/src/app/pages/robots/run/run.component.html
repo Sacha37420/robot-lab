@@ -9,6 +9,11 @@
     </div>
   </div>
 
+  @if (needsAi()) {
+    <!-- Parcours avec « tâche IA » : état de l'IA du lab pour cette personne. -->
+    <app-ai-status-banner />
+  }
+
   @if (status() === 'loading') {
     <p class="status">Chargement…</p>
   }
@@ -35,10 +40,8 @@
   @if (status() === 'failed' && message()) {
     <p class="error">{{ message() }}</p>
   }
-  @if (status() === 'failed' && manageUrl(); as url) {
-    <p class="manage">
-      <a class="btn-secondary" [href]="url">Activer l'IA de cette application</a>
-    </p>
+  @if (status() === 'failed' && aiError()) {
+    <app-ai-error [error]="aiError()" />
   }
   @if (status() === 'finished') {
     <p class="saved">Exécution terminée.</p>

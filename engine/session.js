@@ -362,7 +362,7 @@ async function replay(ws, page, ticket, pendingDownloads) {
         });
         if (!outcome.ok) {
           throw Object.assign(new Error(outcome.note),
-            { aiCode: outcome.code, manageUrl: outcome.manageUrl });
+            { aiError: outcome.aiError });
         }
         send(ws, { type: 'ai_done', note: outcome.note });
         if (step.save_as) memory[step.save_as] = outcome.note;
@@ -381,9 +381,9 @@ async function replay(ws, page, ticket, pendingDownloads) {
         index: i + 1,
         label: describe(step),
         message: String(err.message || err),
-        // Erreur de l'IA du lab : le navigateur propose le lien « Activer l'IA ».
-        ...(err.aiCode ? { code: err.aiCode } : {}),
-        ...(err.manageUrl ? { manage_url: err.manageUrl } : {}),
+        // Erreur de l'IA du lab : corps `ai_*` de Django tel quel (phrase, lien
+        // de gestion et son libellé, état), affiché par le composant `ai-error`.
+        ...(err.aiError ? { ai_error: err.aiError } : {}),
       });
       return;
     }

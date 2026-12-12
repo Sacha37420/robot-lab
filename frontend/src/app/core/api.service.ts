@@ -3,22 +3,6 @@ import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { apiUrl, engineUrl } from './env';
 
-/** Erreur de l'IA du lab rendue par l'API (chantier « modal-ia ») :
- *  `{code: "ai_<code>", detail, manage_url?}`. `manage_url` (« /oauth-hub/ai?app=… »)
- *  mène à la page où la personne active l'IA de cette application. */
-export interface AiErrorBody {
-  code?: string;
-  detail?: string;
-  manage_url?: string;
-}
-
-/** Lien « Activer l'IA » d'une réponse d'erreur, s'il y en a un et qu'il reste sur
- *  le lab (chemin absolu sous /oauth-hub/). */
-export function aiManageUrl(body: AiErrorBody | null | undefined): string | null {
-  const url = body?.manage_url;
-  return typeof url === 'string' && url.startsWith('/oauth-hub/') ? url : null;
-}
-
 /** Point d'impact d'un clic DANS l'élément (w/h : ses dimensions à
  *  l'enregistrement, pour replacer le point si la taille a changé). Ne sert
  *  jamais à identifier l'élément — c'est le rôle du sélecteur. */

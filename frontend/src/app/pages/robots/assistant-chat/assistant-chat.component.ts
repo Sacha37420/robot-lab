@@ -1,8 +1,9 @@
 import { Component, EventEmitter, Input, Output, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import {
-  ApiService, AssistantProposal, ChatTurn, aiManageUrl,
-} from '../../../core/api.service';
+import { ApiService, AssistantProposal, ChatTurn } from '../../../core/api.service';
+import { AiErrorComponent } from '../../../shared/lab-ai/ai-error.component';
+import { AiStatusBannerComponent } from '../../../shared/lab-ai/ai-status-banner.component';
+import { readAiError } from '../../../shared/lab-ai/lab-ai';
 
 /** Un message du fil. Les tours de l'assistant portent la proposition qui les
  *  accompagne, pour pouvoir l'appliquer plus tard dans la conversation. */
@@ -13,14 +14,15 @@ interface ChatMessage {
   /** Proposition déjà chargée dans l'éditeur — évite de l'appliquer deux fois. */
   applied?: boolean;
   failed?: boolean;
-  /** Erreur « IA pas activée / budget » : lien vers la page d'activation d'oauth-hub. */
-  manageUrl?: string | null;
+  /** Corps `ai_*` de l'API (IA pas prête, budget…) : affiché par `<app-ai-error>`,
+   *  phrase et lien (texte `manage_label`) rendus par le backend. */
+  aiError?: unknown;
 }
 
 @Component({
   selector: 'app-assistant-chat',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, AiStatusBannerComponent, AiErrorComponent],
   templateUrl: './assistant-chat.component.html',
   styleUrl: './assistant-chat.component.scss',
 })
@@ -62,13 +64,16 @@ export class AssistantChatComponent {
       },
       error: (err) => {
         this.asking.set(false);
+        // Erreur de l'IA du lab : `<app-ai-error>` affiche la phrase et le lien ;
+        // le texte du message ne la répète pas.
+        const aiError = readAiError(err) ? err : null;
         this.messages.update((list) => [...list, {
           role: 'assistant',
-          content: err?.error?.detail ?? "L'assistant n'a pas pu répondre.",
+          content: aiError ? '' : (err?.error?.detail ?? "L'assistant n'a pas pu répondre."),
           // Marqué en échec : ce tour n'est pas renvoyé dans l'historique, il ne
           // dit rien du parcours.
           failed: true,
-          manageUrl: aiManageUrl(err?.error),
+          aiError,
         }]);
       },
     });

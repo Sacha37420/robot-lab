@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from api import lab_ai
 from api.authentication import KeycloakJWTAuthentication
 
 CLIENT_ID = 'robot-lab'
@@ -112,9 +113,17 @@ def cle_ok():
                      'key_secret': CLE_MODAL, 'endpoints': {'chat': MODAL}})
 
 
-def hub_409(code='not_ready'):
-    return Rep(409, {'code': code, 'detail': 'phrase du hub', 'state': None,
+KEYS_URL = '/oauth-hub/keys'
+
+
+def hub_409(code='not_ready', state=None):
+    return Rep(409, {'code': code, 'detail': 'phrase du hub', 'state': state,
                      'manage_url': '/oauth-hub/ai'})
+
+
+def corps_ia(code, state=None):
+    """Corps attendu d'une vue (I3 v7) : celui de `LabAIError.as_dict()`, tel quel."""
+    return lab_ai.LabAIError(code, state).as_dict()
 
 
 def modal_json(objet, finish='stop'):

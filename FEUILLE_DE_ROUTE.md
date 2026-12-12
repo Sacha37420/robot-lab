@@ -64,7 +64,7 @@ Mistral dans l'app. Jamais fait faute de compte Modal relié.
       l'app répond `ai_not_ready` avec le lien de gestion, jamais 500
 **Vérifié le :**
 
-## Lot 5 — Gabarit front, documentation et chemin à portes   ·   statut : en cours
+## Lot 5 — Gabarit front, documentation et chemin à portes   ·   statut : livré
 **Objectif :** même comportement que le gabarit corrigé (T3), un README, un déploiement par le moteur (T1).
 **Tâches :**
 - [x] Polices en chemin relatif (`frontend/src/styles.scss`, `url("/assets/…")` → `url("assets/…")`)
@@ -72,14 +72,14 @@ Mistral dans l'app. Jamais fait faute de compte Modal relié.
 - [x] `redirectUri` borné à l'origine et au préfixe de l'app (`core/redirect-uri.ts`, copie de lab-admin ; il était `window.location.href` sans contrôle)
 - [x] `pkceMethod: 'S256'` (front) — `--pkce` sur le client reste à poser par l'architecte après déploiement
 - [x] Ports publiés liés à `${LAB_BIND_ADDR:-127.0.0.1}` (chantier « failles », I1) — backend 8094, frontend 4212, engine 8095
-- [ ] `README.md` : architecture backend et engine, ce que l'engine peut joindre, IA par Modal (`lab_ai.py`)
+- [x] `README.md` : architecture backend et engine, ce que l'engine peut joindre, IA par Modal (`lab_ai.py`) — écrit le 2026-12-12 (modal-ia v7)
 **Tests à passer avant de clore le lot :**
 - [x] `validate-app.sh robot-lab --quality-only` vert ; cloisonnement `ok` par le moteur — 2026-11-08 : `validate-app.sh --quality-only` (copie jetable, `valq.sh`) code 0 ; `scripts/app-status.sh robot-lab` rend `cloisonnement: ok` pour le déploiement `75f78da` du 2026-11-01
-**Vérifié le :** 2026-11-01 — non déployé. Chantier « failles » (secteur E) : image candidate `robot-lab-frontend:candidat` construite (depuis une copie propre du dossier, sans `node_modules`) ; le bundle porte `pkceMethod:"S256"`, les WOFF2 sont référencés en `./media/…` (0 `/assets/fonts`) ; `docker compose config` rend `host_ip: 127.0.0.1` pour 8094, 4212 et 8095 (engine). Les tests du lot demandent le déploiement. Reste le README.
+**Vérifié le :** 2026-12-12 — README écrit (dernière tâche du lot). Avant : 2026-11-01 — non déployé. Chantier « failles » (secteur E) : image candidate `robot-lab-frontend:candidat` construite (depuis une copie propre du dossier, sans `node_modules`) ; le bundle porte `pkceMethod:"S256"`, les WOFF2 sont référencés en `./media/…` (0 `/assets/fonts`) ; `docker compose config` rend `host_ip: 127.0.0.1` pour 8094, 4212 et 8095 (engine). Les tests du lot demandent le déploiement. Reste le README.
 
 ## Lot 6 — Coffre des secrets sous une clé propre (`VAULT_ENCRYPTION_KEY`)   ·   statut : livré
-**Objectif :** les secrets chiffrés de l'app (clés IA Claude et Mistral de chaque utilisateur) ne dépendent plus de `SECRET_KEY` (chantier « failles », F7 → I3).
-*(Depuis le 2026-12-12, ces clés IA sont purgées — migration `0008_purger_cles_ia` — et l'IA passe par Modal ; voir lot 4.)*
+**Objectif :** les secrets chiffrés de l'app (clés IA Claude et Mistral de chaque utilisateur — remplacées le 2026-12-12, modal-ia) ne dépendent plus de `SECRET_KEY` (chantier « failles », F7 → I3).
+*(Depuis le 2026-12-12, ces clés IA sont purgées — migration `0008_purger_cles_ia` — et l'IA passe par Modal ; voir lots 7 et 8. `VAULT_ENCRYPTION_KEY` n'est plus lue par aucun modèle mais reste exigée au démarrage : la migration 0007 la lit.)*
 **Constat [C] :** `EncryptedTextField` dérivait sa clé Fernet de `SECRET_KEY` et rendait **le texte chiffré** quand le
 déchiffrement échouait : faire tourner `SECRET_KEY` détruisait en silence les secrets, une fuite de `SECRET_KEY` les livrait.
 **Tâches :**
@@ -93,6 +93,30 @@ déchiffrement échouait : faire tourner `SECRET_KEY` détruisait en silence les
   historique relu puis rechiffré ; valeur corrompue ou d'une autre clé → absente, journal sans la valeur ; rotation de
   `SECRET_KEY` sans perte ; clé absente des réponses de l'API
 **Vérifié le :** 2026-11-01 — non déployé. `bash chantiers/tests/essai.sh robot-lab` : 107 tests OK (9 dans `tests/test_coffre.py`). `makemigrations --check` signale une dérive antérieure sans rapport (`id` de `engineticket`, `robot`, `robotrun`), pas le coffre.
+
+## Lot 7 — IA par Modal (chantier modal-ia)   ·   statut : livré
+**Objectif :** plus aucune clé d'IA dans l'app ; chaque utilisateur paie avec son propre compte
+Modal, par oauth-hub (contrat `chantiers/modal-ia/CONTRAT.md`, I3/I4, v6).
+**Tâches :**
+- [x] Client commun `api/lab_ai.py` et commande `enregistrer_ia` (copies du gabarit), `backend/lab-ai.json` (`chat`, `qwen3-4b-instruct`)
+- [x] Assistant et lancement payés avec le jeton de la personne ; pilote IA payé au nom du lanceur (`RobotRun.owner_sub`, compte de service `robot-lab-admin`) ; garde « run terminé » avant tout appel
+- [x] Purge des clés Claude/Mistral (`0008_purger_cles_ia`), retrait du modèle et du choix de fournisseur (`0009_lab_ai`), page Paramétrage retirée
+**Tests à passer avant de clore le lot :**
+- [x] Réponses `ai_<code>` uniformes, jamais 500 ni fuite ; purge éprouvée par migration (`api/tests/test_ia_du_lab.py`)
+**Vérifié le :** 2026-12-12 — PR #3 (150 tests backend, 11 tests engine), en service depuis le 2026-12-12 (`d62f4f9`, tests backend et cloisonnement `ok`).
+
+## Lot 8 — IA lisible côté utilisateur (modal-ia v7)   ·   statut : livré
+**Objectif :** l'app dit l'état réel de l'IA (construction, échec, budget) avec le bon lien, avant
+l'échec et pendant (contrat modal-ia v7.1, § 9).
+**Tâches :**
+- [x] `api/lab_ai.py` et `enregistrer_ia.py` recopiés à l'identique (I3 v7), test d'identité `api/tests/test_lab_ai_identite.py`
+- [x] Toute erreur d'IA rendue par `LabAIError.as_dict()` (`manage_label`, `state`) ; lancement d'un robot à tâche IA : état transmis (`api/views.py`) ; `GET /api/ai-status/`
+- [x] `engine/` relaie le corps `ai_*` de Django tel quel (cinq clés, rien d'ajouté) dans le message `failed` (`ai_error`)
+- [x] Frontend : `shared/lab-ai/` (copie du gabarit) ; bandeau `<app-ai-status-banner />` en tête de l'exécution (parcours à tâche IA) et de l'assistant ; `<app-ai-error>` pour toute erreur d'IA ; plus aucun libellé de lien en dur
+- [x] `lab-ai.json` : `"title": "Robot Lab"` ; délais `LAB_AI_WAIT_S` / `LAB_AI_TIMEOUT_S` 55 + 55 (sous le timeout de gunicorn)
+**Tests à passer avant de clore le lot :**
+- [x] Suite backend verte (172 tests : 409 en construction et en échec, budget vers « Mes clés », `/api/ai-status/`) ; engine `node --test` 29/29 ; `ng build` ; `lab-ai.spec.ts` 9/9
+**Vérifié le :** 2026-12-12 — hors service (banc `essai.sh`, conteneurs jetables), non déployé. Reste : affichage réel dans un navigateur, avec un vrai oauth-hub.
 
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant

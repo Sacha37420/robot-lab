@@ -6,6 +6,9 @@
     }
   </header>
 
+  <!-- État de l'IA du lab pour cette personne (rien si elle est prête). -->
+  <app-ai-status-banner />
+
   <div class="chat-log">
     @if (messages().length === 0) {
       <div class="chat-intro">
@@ -24,9 +27,11 @@
 
     @for (message of messages(); track $index) {
       <div class="msg" [class]="'msg-' + message.role" [class.msg-failed]="message.failed">
-        <p class="msg-text">{{ message.content }}</p>
-        @if (message.manageUrl) {
-          <a class="btn-secondary msg-manage" [href]="message.manageUrl">Activer l'IA de cette application</a>
+        @if (message.content) {
+          <p class="msg-text">{{ message.content }}</p>
+        }
+        @if (message.aiError) {
+          <app-ai-error [error]="message.aiError" />
         }
 
         @if (message.proposal; as p) {

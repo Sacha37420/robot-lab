@@ -70,8 +70,9 @@ services:
     container_name: robot-lab-engine
     restart: unless-stopped
     # Uniquement les variables que lit engine/ (process.env de session.js,
-    # ticket.js, ai-pilot.js). `env_file: .env` lui donnait SECRET_KEY — qui est
-    # aussi la clé de chiffrement des clés IA (backend/api/fields.py) — et
+    # ticket.js, ai-pilot.js). `env_file: .env` lui donnait SECRET_KEY — qui était
+    # aussi la clé de chiffrement des clés IA (backend/api/fields.py ; clés purgées
+    # et remplacées le 2026-12-12 par l'IA Modal de chaque utilisateur, modal-ia) — et
     # DB_PASSWORD, alors que la page qu'il affiche est choisie par l'utilisateur.
     # Une valeur vide laisse le défaut du code.
     environment:

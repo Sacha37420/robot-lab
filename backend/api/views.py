@@ -104,7 +104,8 @@ class RunTicketView(APIView):
             except lab_ai.LabAIError as exc:
                 return ai_error_response(exc)
             if not etat['ready']:
-                return ai_error_response(lab_ai.LabAIError(etat['code']))
+                # Même corps que l'erreur levée : état (construction, échec…) compris.
+                return ai_error_response(lab_ai.LabAIError(etat['code'], etat.get('state')))
 
         EngineTicket.objects.filter(robot=robot, consumed_at__isnull=True).delete()
 
@@ -253,7 +254,8 @@ class AIStepView(APIView):
     pour une IA non activée — relancer le robot suffit.
 
     Body : {run_id, objective, expected_result, page, history}
-    Erreurs de l'IA : `{"code": "ai_<code>", "detail", "manage_url"?}` (I3).
+    Erreurs de l'IA : `LabAIError.as_dict()` (I3 v7) — `{"code": "ai_<code>", "detail",
+    "manage_url"?, "manage_label"?, "state"?}`, relayé tel quel par `engine/`.
     """
 
     authentication_classes = []
@@ -268,8 +270,8 @@ class AIStepView(APIView):
             return Response({'detail': 'run_id invalide.'}, status=400)
         run = get_object_or_404(RobotRun, pk=int(run_id))
         # Une exécution terminée ne pilote plus rien : sans ce contrôle, quiconque
-        # détient la clé du moteur pouvait faire facturer la clé IA de n'importe
-        # quel utilisateur en citant l'identifiant d'un ancien run.
+        # détient la clé du moteur pouvait faire facturer l'IA (aujourd'hui le
+        # compte Modal) de n'importe quel utilisateur en citant un ancien run.
         if run.status != 'running':
             return Response({'detail': 'Cette exécution est terminée.'}, status=409)
         if not run.owner_sub:
