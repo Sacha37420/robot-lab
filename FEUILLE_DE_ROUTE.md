@@ -52,12 +52,16 @@ isolé dans `engine/` (Node + Playwright). Accès : `developers`.
 **Vérifié le :** 2026-10-31 — `npm test` (copie de `engine/`) : 4 tests du verrou verts (ticket invalide ou lent, seconde session refusée, verrou rendu après échec, client parti pendant la vérification). Non déployé. **Mis en service le 2026-10-31** (chantier « urgences ») : image construite pendant que l'ancienne tournait, `scripts/app-test.sh` vert sur cette image, puis `up -d --no-build` ; test de cloisonnement par `lab-runner` vert après déploiement.
 
 ## Lot 4 — Pilote IA éprouvé   ·   statut : à faire
-**Objectif :** Ⓟ vérifier avec une vraie clé que les décisions du pilote autonome sont utilisables.
-Jamais fait faute de clé.
+**Objectif :** Ⓟ vérifier sur un vrai modèle que les décisions du pilote autonome sont utilisables.
+Depuis le chantier modal-ia (2026-12-12), le pilote passe par l'IA Modal de l'utilisateur
+(`api/lab_ai.py`, chat avec outils, `qwen3-4b-instruct` sur L4) : il n'y a plus de clé Claude ni
+Mistral dans l'app. Jamais fait faute de compte Modal relié.
 **Tâches :**
-- [ ] Trois parcours réels (formulaire, téléchargement, pagination) avec Claude, puis avec Mistral
+- [ ] Compte Modal relié dans oauth-hub (« Mes clés »), IA de robot-lab activée (« Mes IA »)
+- [ ] Trois parcours réels (formulaire, téléchargement, pagination) avec le modèle Modal
 **Tests à passer avant de clore le lot :**
-- [ ] Les trois parcours aboutissent ; coût relevé
+- [ ] Les trois parcours aboutissent ; coût relevé (`billing summary` de Modal) ; sans IA activée,
+      l'app répond `ai_not_ready` avec le lien de gestion, jamais 500
 **Vérifié le :**
 
 ## Lot 5 — Gabarit front, documentation et chemin à portes   ·   statut : en cours
@@ -68,13 +72,14 @@ Jamais fait faute de clé.
 - [x] `redirectUri` borné à l'origine et au préfixe de l'app (`core/redirect-uri.ts`, copie de lab-admin ; il était `window.location.href` sans contrôle)
 - [x] `pkceMethod: 'S256'` (front) — `--pkce` sur le client reste à poser par l'architecte après déploiement
 - [x] Ports publiés liés à `${LAB_BIND_ADDR:-127.0.0.1}` (chantier « failles », I1) — backend 8094, frontend 4212, engine 8095
-- [ ] `README.md` : architecture backend et engine, ce que l'engine peut joindre, clés IA
+- [ ] `README.md` : architecture backend et engine, ce que l'engine peut joindre, IA par Modal (`lab_ai.py`)
 **Tests à passer avant de clore le lot :**
 - [x] `validate-app.sh robot-lab --quality-only` vert ; cloisonnement `ok` par le moteur — 2026-11-08 : `validate-app.sh --quality-only` (copie jetable, `valq.sh`) code 0 ; `scripts/app-status.sh robot-lab` rend `cloisonnement: ok` pour le déploiement `75f78da` du 2026-11-01
 **Vérifié le :** 2026-11-01 — non déployé. Chantier « failles » (secteur E) : image candidate `robot-lab-frontend:candidat` construite (depuis une copie propre du dossier, sans `node_modules`) ; le bundle porte `pkceMethod:"S256"`, les WOFF2 sont référencés en `./media/…` (0 `/assets/fonts`) ; `docker compose config` rend `host_ip: 127.0.0.1` pour 8094, 4212 et 8095 (engine). Les tests du lot demandent le déploiement. Reste le README.
 
 ## Lot 6 — Coffre des secrets sous une clé propre (`VAULT_ENCRYPTION_KEY`)   ·   statut : livré
 **Objectif :** les secrets chiffrés de l'app (clés IA Claude et Mistral de chaque utilisateur) ne dépendent plus de `SECRET_KEY` (chantier « failles », F7 → I3).
+*(Depuis le 2026-12-12, ces clés IA sont purgées — migration `0008_purger_cles_ia` — et l'IA passe par Modal ; voir lot 4.)*
 **Constat [C] :** `EncryptedTextField` dérivait sa clé Fernet de `SECRET_KEY` et rendait **le texte chiffré** quand le
 déchiffrement échouait : faire tourner `SECRET_KEY` détruisait en silence les secrets, une fuite de `SECRET_KEY` les livrait.
 **Tâches :**
