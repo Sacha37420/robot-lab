@@ -104,7 +104,7 @@ class InventaireTests(CasRobot):
 
     def test_toute_route_refuse_un_anonyme(self):
         routes = [
-            '/api/robots/', '/api/robots/1/', '/api/ai-config/claude/', '/api/ai-config/mistral/',
+            '/api/robots/', '/api/robots/1/',
             '/api/step-schema/', '/api/robots/1/recording-ticket/', '/api/robots/1/run-ticket/',
             '/api/robots/1/runs/1/result/', '/api/robots/1/assistant/', '/api/runs/1/downloads/',
             '/api/runs/1/downloads/f.txt/', '/api/',
@@ -117,7 +117,8 @@ class InventaireTests(CasRobot):
                     self.assertEqual(getattr(etranger, methode)(route, {}, format='json').status_code, 403)
         # Garde-fou : une route ajoutée dans api/urls.py doit passer par cette liste.
         from api import urls
-        self.assertEqual(len(urls.urlpatterns), 11)
+        # 10 depuis le retrait de `ai-config/<provider>/` (chantier « modal-ia »).
+        self.assertEqual(len(urls.urlpatterns), 10)
         self.assertEqual(len(urls.router.registry), 1)
 
     def test_documentation_d_api_absente_hors_debug(self):

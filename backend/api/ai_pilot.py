@@ -1,17 +1,18 @@
 """Pilotage autonome d'une étape « tâche IA » (Lot 5).
 
 Découpage : `engine/` conduit le navigateur et décrit la page ; **Django décide**
-de l'action suivante. La clé API de l'utilisateur reste donc là où elle est déjà
-déchiffrée (ici), et n'entre jamais dans le conteneur `engine/`.
+de l'action suivante, en appelant l'IA du lab au nom du propriétaire du run
+(`on_behalf_of` = son `sub`, chantier « modal-ia »). `engine/` ne voit jamais ni
+clé ni jeton.
 
 L'IA ne fabrique jamais de sélecteur : `engine/` numérote les éléments
 interactifs de la page et l'IA choisit un **index**. C'est ce qui évite le mode
 d'échec bien connu du sélecteur halluciné (cf. `_valide()` de `restauration`,
 qui doit revalider chaque XPath proposé par le LLM).
 
-Le choix d'action passe par une sortie structurée JSON plutôt que par le
-tool-calling natif : Claude et Mistral n'ont pas la même API d'outils, alors que
-`ai_client.complete_json()` marche à l'identique sur les deux.
+Le choix d'action passe par une sortie structurée JSON (`response_format`
+`json_schema`) plutôt que par le tool-calling : un seul format à relire, le même
+que celui de l'assistant (`ai_client.complete_json()`).
 """
 from . import ai_client
 
@@ -160,8 +161,12 @@ def validate_action(action, element_count):
     }
 
 
-def next_action(owner_email, provider, objective, expected_result, page, history):
-    """Demande au fournisseur IA la prochaine action, validée et prête à exécuter."""
+def next_action(objective, expected_result, page, history, *, on_behalf_of):
+    """Demande à l'IA la prochaine action, validée et prête à exécuter.
+
+    `on_behalf_of` : `sub` du propriétaire du run — c'est son compte Modal qui paie.
+    Lève `lab_ai.LabAIError` (appel, réponse illisible) ou `PilotError` (action
+    inexécutable)."""
     message = (
         f'Objectif : {objective}\n'
         f"Résultat attendu : {expected_result or '(non précisé)'}\n\n"
@@ -169,5 +174,5 @@ def next_action(owner_email, provider, objective, expected_result, page, history
         f'État de la page :\n{_render_page(page)}'
     )
 
-    raw = ai_client.complete_json(owner_email, provider, SYSTEM, message, ACTION_SCHEMA)
+    raw = ai_client.complete_json(SYSTEM, message, ACTION_SCHEMA, on_behalf_of=on_behalf_of)
     return validate_action(raw, len(page.get('elements') or []))

@@ -14,6 +14,9 @@ class KeycloakUser:
     def __init__(self, claims: dict) -> None:
         self.email: str = claims.get('email', '')
         self.username: str = claims.get('preferred_username', self.email)
+        # Identifiant Keycloak immuable : c'est lui qu'un appel à l'IA du lab fait
+        # payer quand il part sans la personne (`lab_ai.chat(on_behalf_of=sub)`).
+        self.sub: str = claims.get('sub') or ''
         self.claims = claims
         # Required by some DRF internals
         self.pk = self.email

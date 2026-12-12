@@ -25,6 +25,9 @@
     @for (message of messages(); track $index) {
       <div class="msg" [class]="'msg-' + message.role" [class.msg-failed]="message.failed">
         <p class="msg-text">{{ message.content }}</p>
+        @if (message.manageUrl) {
+          <a class="btn-secondary msg-manage" [href]="message.manageUrl">Activer l'IA de cette application</a>
+        }
 
         @if (message.proposal; as p) {
           @if (p.warnings.length) {
@@ -57,14 +60,6 @@
   </div>
 
   <div class="chat-compose">
-    <label class="field-inline">
-      <span>Fournisseur</span>
-      <select [(ngModel)]="provider">
-        <option value="claude">Claude</option>
-        <option value="mistral">Mistral</option>
-      </select>
-    </label>
-
     <textarea
       rows="3"
       [(ngModel)]="instruction"

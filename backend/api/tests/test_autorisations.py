@@ -1,16 +1,14 @@
-"""Qui lit, modifie, lance quoi — et les clés d'API qui ne ressortent jamais."""
+"""Qui lit, modifie, lance quoi — et qui paie l'IA (chantier « modal-ia »)."""
 import os
 from unittest import mock
 
-from django.db import connection
+import requests
 from django.test import override_settings
 
-from api import ai_client
-from api.models import AIProviderConfig, EngineTicket, Robot, RobotRun
-from .outils import CLE_MOTEUR, CasRobot, client, creer_robot, moteur
-
-CLE_ALICE = 'sk-ant-alice-SECRET-0123456789'
-CLE_BOB = 'sk-mistral-bob-SECRET-9876543210'
+from api.models import EngineTicket, Robot, RobotRun
+from .outils import (
+    CLE_MOTEUR, MODAL, SECRETS, URL_CLE, CasRobot, creer_robot, modal_json, moteur, reseau_ia,
+)
 
 
 class CloisonnementRobotsTests(CasRobot):
@@ -48,7 +46,7 @@ class CloisonnementRobotsTests(CasRobot):
                 (f'/api/robots/{pk}/recording-ticket/', {}),
                 (f'/api/robots/{pk}/run-ticket/', {}),
                 (f'/api/robots/{pk}/runs/{run.id}/result/', {'status': 'success'}),
-                (f'/api/robots/{pk}/assistant/', {'instruction': 'supprime tout', 'provider': 'claude'}),
+                (f'/api/robots/{pk}/assistant/', {'instruction': 'supprime tout'}),
             ):
                 with self.subTest(route):
                     self.assertEqual(self.bob.post(route, corps, format='json').status_code, 403)
@@ -95,94 +93,45 @@ class TelechargementsAutorisationTests(CasRobot):
         self.assertEqual(self.alice.get('/api/runs/999999/downloads/').status_code, 404)
 
 
-class ConfigIATests(CasRobot):
-    """La clé d'API d'un utilisateur : écrite, jamais relue, jamais celle d'un autre."""
+class PaiementIATests(CasRobot):
+    """L'IA est payée par le compte Modal de la personne : son jeton dans une vue,
+    son `sub` mémorisé quand `engine/` demande une action. Plus aucune clé ici."""
 
-    def test_la_cle_n_est_jamais_rendue(self):
-        r = self.alice.put('/api/ai-config/claude/', {'api_key': CLE_ALICE, 'model_name': 'claude-x'}, format='json')
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json()['has_key'], True)
-        self.assertNotIn('api_key', r.json())
-        self.assertNotIn(CLE_ALICE, r.content.decode())
-        r = self.alice.get('/api/ai-config/claude/')
-        self.assertEqual({k: r.json()[k] for k in ('provider', 'model_name', 'has_key')},
-                         {'provider': 'claude', 'model_name': 'claude-x', 'has_key': True})
-        self.assertNotIn('api_key', r.json())
-        self.assertNotIn(CLE_ALICE, r.content.decode())
+    def test_la_route_de_saisie_de_cle_a_disparu(self):
+        for methode in ('get', 'put'):
+            with self.subTest(methode):
+                self.assertEqual(getattr(self.alice, methode)('/api/ai-config/claude/', {}, format='json')
+                                 .status_code, 404)
 
-    def test_la_cle_est_chiffree_en_base(self):
-        self.alice.put('/api/ai-config/claude/', {'api_key': CLE_ALICE}, format='json')
-        with connection.cursor() as cur:
-            cur.execute('SELECT api_key FROM ai_provider_configs')
-            (brut,), = cur.fetchall()
-        self.assertTrue(brut)
-        self.assertNotIn(CLE_ALICE, brut)
-        self.assertNotIn('alice-SECRET', brut)
-        self.assertEqual(AIProviderConfig.objects.get().api_key, CLE_ALICE)
-
-    def test_chacun_sa_configuration(self):
-        self.alice.put('/api/ai-config/claude/', {'api_key': CLE_ALICE}, format='json')
-        self.assertEqual(self.bob.get('/api/ai-config/claude/').json()['has_key'], False)
-        self.bob.put('/api/ai-config/claude/', {'api_key': CLE_BOB, 'model_name': 'm-bob'}, format='json')
-        a = AIProviderConfig.objects.get(owner_email='alice@ssolab.local', provider='claude')
-        self.assertEqual((a.api_key, a.model_name), (CLE_ALICE, ''))
-        # Une clé Claude ne vaut pas pour Mistral.
-        self.assertEqual(self.alice.get('/api/ai-config/mistral/').json()['has_key'], False)
-
-    def test_changer_le_modele_ne_touche_pas_la_cle(self):
-        self.alice.put('/api/ai-config/claude/', {'api_key': CLE_ALICE}, format='json')
-        self.alice.put('/api/ai-config/claude/', {'model_name': 'autre'}, format='json')
-        cfg = AIProviderConfig.objects.get()
-        self.assertEqual((cfg.api_key, cfg.model_name), (CLE_ALICE, 'autre'))
-
-    def test_le_fournisseur_ne_se_change_pas_par_le_corps(self):
-        self.alice.put('/api/ai-config/claude/', {'api_key': CLE_ALICE, 'provider': 'mistral'}, format='json')
-        self.assertEqual(AIProviderConfig.objects.get().provider, 'claude')
-
-    def test_fournisseur_inconnu(self):
-        self.assertEqual(self.alice.get('/api/ai-config/openai/').status_code, 404)
-        self.assertEqual(self.alice.put('/api/ai-config/openai/', {'api_key': 'x'}, format='json').status_code, 404)
-        self.assertEqual(AIProviderConfig.objects.count(), 0)
-
-    def test_aucune_reponse_de_l_api_ne_contient_la_cle(self):
-        """Balayage : toutes les lectures d'Alice, l'appel moteur, et l'IA en panne."""
-        self.alice.put('/api/ai-config/claude/', {'api_key': CLE_ALICE}, format='json')
-        self.alice.put('/api/ai-config/mistral/', {'api_key': CLE_BOB}, format='json')
+    def test_aucune_reponse_de_l_api_ne_contient_la_cle_modal(self):
+        """Balayage : lectures, lancement, appel moteur et assistant, IA qui répond puis en panne."""
+        reseau = reseau_ia(self, modal=[modal_json({'tool': 'finish', 'args': {'result': '12 €'},
+                                                    'reasoning': 'vu'})])
         robot = creer_robot(self.alice, steps=[{'action': 'ai_task', 'objective': 'trouver le prix'}])
         pk = robot['id']
-        ticket = self.alice.post(f'/api/robots/{pk}/run-ticket/', {'provider': 'claude'}, format='json').json()
+        ticket = self.alice.post(f'/api/robots/{pk}/run-ticket/', {}, format='json').json()
+        corps = {'run_id': ticket['run_id'], 'objective': 'trouver le prix', 'page': {'elements': []}}
         reponses = [
             self.alice.get('/api/robots/'), self.alice.get(f'/api/robots/{pk}/'),
-            self.alice.get('/api/step-schema/'), self.alice.get('/api/ai-config/claude/'),
-            self.alice.get('/api/ai-config/mistral/'), self.alice.get(f"/api/runs/{ticket['run_id']}/downloads/"),
+            self.alice.get('/api/step-schema/'), self.alice.get(f"/api/runs/{ticket['run_id']}/downloads/"),
             moteur().post('/api/internal/verify-ticket/', {'token': ticket['ticket']}, format='json'),
+            moteur().post('/api/internal/ai-step/', corps, format='json'),
         ]
-        vus = []
-
-        def appel(api_key, model, system, message, schema, history):
-            vus.append(api_key)
-            return '{"tool": "finish", "args": {"result": "12 €"}, "reasoning": "vu"}'
-
-        def panne(api_key, *a):
-            raise RuntimeError('401 Unauthorized')
-
-        corps = {'run_id': ticket['run_id'], 'objective': 'trouver le prix', 'page': {'elements': []}}
-        with mock.patch.dict(ai_client._CALLERS, {'claude': appel}):
-            reponses.append(moteur().post('/api/internal/ai-step/', corps, format='json'))
-            reponses.append(self.alice.post(f'/api/robots/{pk}/assistant/',
-                                            {'instruction': 'x', 'provider': 'claude'}, format='json'))
-        with mock.patch.dict(ai_client._CALLERS, {'claude': panne, 'mistral': panne}):
-            reponses.append(moteur().post('/api/internal/ai-step/', corps, format='json'))
-            reponses.append(self.alice.post(f'/api/robots/{pk}/assistant/',
-                                            {'instruction': 'x', 'provider': 'mistral'}, format='json'))
-        self.assertEqual([r.status_code for r in reponses], [200] * 8 + [502, 502, 502])
+        reseau.files['modal'] = [modal_json({'steps': [], 'variables': {}, 'explanation': 'x'})]
+        reponses.append(self.alice.post(f'/api/robots/{pk}/assistant/', {'instruction': 'x'}, format='json'))
+        # L'exception `requests` porte l'URL : elle ne doit apparaître nulle part.
+        reseau.files['modal'] = [requests.ConnectionError(f'{MODAL}/v1/chat/completions')]
+        reponses.append(moteur().post('/api/internal/ai-step/', corps, format='json'))
+        reponses.append(self.alice.post(f'/api/robots/{pk}/assistant/', {'instruction': 'x'}, format='json'))
+        self.assertEqual([r.status_code for r in reponses], [200] * 7 + [502, 502])
         for r in reponses:
             texte = r.content.decode()
-            self.assertNotIn(CLE_ALICE, texte)
-            self.assertNotIn(CLE_BOB, texte)
-            self.assertNotIn('SECRET', texte)
+            for secret in SECRETS:
+                self.assertNotIn(secret, texte)
         # La clé a bien servi (sinon le balayage ne prouverait rien).
-        self.assertEqual(vus, [CLE_ALICE, CLE_ALICE])
+        modal = reseau.vers('modal')
+        self.assertEqual(len(modal), 4)
+        self.assertTrue(all(kw['headers']['Modal-Key'] == 'wk-ID-modal' for _, _, kw in modal))
 
 
 class VuesInternesTests(CasRobot):
@@ -233,21 +182,20 @@ class VuesInternesTests(CasRobot):
         for route in ('/api/internal/verify-ticket/', '/api/internal/ai-step/'):
             self.assertEqual(moteur().get(route).status_code, 405)
 
-    def test_la_tache_ia_est_facturee_sur_la_cle_du_lanceur(self):
-        """Le moteur ne choisit ni l'utilisateur ni la clé : ils viennent du run."""
-        self.alice.put('/api/ai-config/claude/', {'api_key': CLE_ALICE, 'model_name': 'modele-alice'}, format='json')
-        self.bob.put('/api/ai-config/claude/', {'api_key': CLE_BOB}, format='json')
-        run = RobotRun.objects.create(robot_id=self.robot['id'], owner_email='alice@ssolab.local', ai_provider='claude')
-        vus = []
-
-        def appel(api_key, model, *a):
-            vus.append((api_key, model))
-            return '{"tool": "finish", "args": {"result": "ok"}, "reasoning": ""}'
-
-        with mock.patch.dict(ai_client._CALLERS, {'claude': appel}):
-            r = moteur().post('/api/internal/ai-step/', {
-                'run_id': run.id, 'objective': 'o', 'page': {'elements': []},
-                'owner_email': 'bob@ssolab.local', 'provider': 'mistral',   # ignorés
-            }, format='json')
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(vus, [(CLE_ALICE, 'modele-alice')])
+    def test_la_tache_ia_est_payee_au_nom_du_lanceur(self):
+        """Le moteur ne choisit pas qui paie : c'est le `sub` mémorisé au lancement du run."""
+        reseau = reseau_ia(self, modal=[modal_json({'tool': 'finish', 'args': {'result': 'ok'},
+                                                    'reasoning': ''})])
+        run_id = self.alice.post(f"/api/robots/{self.robot['id']}/run-ticket/", {}, format='json').json()['run_id']
+        self.assertEqual(RobotRun.objects.get(pk=run_id).owner_sub, 'sub-alice')
+        r = moteur().post('/api/internal/ai-step/', {
+            'run_id': run_id, 'objective': 'o', 'page': {'elements': []},
+            'on_behalf_of': 'sub-bob', 'owner_email': 'bob@ssolab.local', 'provider': 'mistral',  # ignorés
+        }, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        (_, url, kw), = reseau.vers('hub')
+        self.assertEqual(url, URL_CLE)
+        self.assertEqual(kw['json'], {'on_behalf_of': 'sub-alice'})
+        # Compte de service de l'app (client_credentials), jamais le jeton d'un utilisateur.
+        self.assertEqual(kw['headers'], {'Authorization': 'Bearer jeton-du-service'})
+        self.assertEqual(len(reseau.vers('keycloak')), 1)

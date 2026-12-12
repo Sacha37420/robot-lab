@@ -82,6 +82,8 @@
   color: var(--danger);
 }
 
+.msg-manage { margin-top: var(--space-3); }
+
 .msg-pending { color: var(--text-mute); font-style: italic; }
 
 .msg-warnings {

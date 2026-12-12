@@ -1,7 +1,6 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { AIProvider, ApiService, Robot, RunLogLine } from '../../../core/api.service';
+import { ApiService, Robot, RunLogLine, aiManageUrl } from '../../../core/api.service';
 
 type EngineMessage =
   | { type: 'ready'; startUrl: string; mode: string }
@@ -12,7 +11,7 @@ type EngineMessage =
   | { type: 'ai_done'; note: string }
   | { type: 'note'; index: number; note: string }
   | { type: 'download'; name: string; size: number }
-  | { type: 'failed'; index: number; label: string; message: string }
+  | { type: 'failed'; index: number; label: string; message: string; code?: string; manage_url?: string }
   | { type: 'finished'; total: number }
   | { type: 'error'; message: string };
 
@@ -33,7 +32,7 @@ interface DownloadedFile {
 @Component({
   selector: 'app-run',
   standalone: true,
-  imports: [FormsModule, RouterLink],
+  imports: [RouterLink],
   templateUrl: './run.component.html',
   styleUrl: './run.component.scss',
 })
@@ -47,7 +46,9 @@ export class RunComponent implements OnInit, OnDestroy {
 
   robot = signal<Robot | null>(null);
   needsAi = signal(false);
-  provider: AIProvider = 'claude';
+  /** Lien « Activer l'IA de cette application » quand l'IA n'est pas prête pour
+   *  cette personne (au lancement, ou pendant une étape « tâche IA »). */
+  manageUrl = signal<string | null>(null);
 
   status = signal<'loading' | 'ready' | 'connecting' | 'running' | 'finished' | 'failed'>('loading');
   message = signal<string | null>(null);
@@ -60,7 +61,7 @@ export class RunComponent implements OnInit, OnDestroy {
     this.api.getRobot(this.robotId).subscribe({
       next: (robot) => {
         this.robot.set(robot);
-        // Le choix du fournisseur n'est demandé que si le parcours en a besoin.
+        // Un parcours avec « tâche IA » se paie sur le compte Modal de la personne.
         this.needsAi.set(robot.steps.some(s => s.action === 'ai_task'));
         this.status.set('ready');
       },
@@ -78,14 +79,16 @@ export class RunComponent implements OnInit, OnDestroy {
   start(): void {
     this.status.set('connecting');
     this.message.set(null);
+    this.manageUrl.set(null);
     this.log.set([]);
     this.files.set([]);
     this.progress.set(null);
 
-    this.api.getRunTicket(this.robotId, this.needsAi() ? this.provider : undefined).subscribe({
+    this.api.getRunTicket(this.robotId).subscribe({
       next: ({ ticket, run_id }) => { this.runId = run_id; this.connect(ticket); },
       error: (err) => {
         this.status.set('failed');
+        this.manageUrl.set(aiManageUrl(err?.error));
         this.message.set(
           err?.error?.detail ?? "Impossible de lancer ce robot (une exécution est peut-être déjà en cours).",
         );
@@ -163,6 +166,7 @@ export class RunComponent implements OnInit, OnDestroy {
       case 'failed':
         this.status.set('failed');
         this.message.set(`Étape ${msg.index} — ${msg.label} : ${msg.message}`);
+        this.manageUrl.set(aiManageUrl(msg));
         this.log.update(lines =>
           lines.map(l => (l.state === 'running' ? { ...l, state: 'failed' as const } : l)),
         );

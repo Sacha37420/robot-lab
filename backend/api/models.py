@@ -3,37 +3,7 @@ import secrets
 from django.db import models
 from django.utils import timezone
 
-from .fields import EncryptedTextField
-
 TICKET_TTL_SECONDS = 30
-
-PROVIDER_CHOICES = [
-    ('claude', 'Claude'),
-    ('mistral', 'Mistral'),
-]
-
-
-class AIProviderConfig(models.Model):
-    """Clé API d'un fournisseur IA, propre à un utilisateur.
-
-    Une config par (utilisateur, fournisseur) : chacun garde sa propre clé Claude
-    et/ou Mistral — pas de clé partagée pour tout le lab, pour qu'un run ne soit
-    jamais facturé sur la clé d'un tiers.
-    """
-
-    owner_email = models.EmailField()
-    provider = models.CharField(max_length=20, choices=PROVIDER_CHOICES)
-    api_key = EncryptedTextField(blank=True)
-    model_name = models.CharField(max_length=100, blank=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = 'ai_provider_configs'
-        unique_together = [('owner_email', 'provider')]
-        ordering = ['provider']
-
-    def __str__(self) -> str:
-        return f'{self.owner_email} — {self.provider}'
 
 
 class Robot(models.Model):
@@ -98,9 +68,12 @@ class RobotRun(models.Model):
 
     robot = models.ForeignKey(Robot, on_delete=models.CASCADE, related_name='runs')
     owner_email = models.EmailField()
-    # Fournisseur qui pilotera les étapes « tâche IA » de cette exécution.
-    # Choisi au lancement : c'est la clé de cet utilisateur qui sera facturée.
-    ai_provider = models.CharField(max_length=20, choices=PROVIDER_CHOICES, blank=True)
+    # `sub` Keycloak de la personne qui a lancé l'exécution, mémorisé au lancement
+    # (chantier « modal-ia », D1) : les étapes « tâche IA » sont demandées par
+    # `engine/`, sans utilisateur connecté, et payées par SON compte Modal
+    # (`lab_ai.chat(..., on_behalf_of=owner_sub)`). Vide pour un run antérieur à
+    # la migration 0009 : l'IA y répond `ai_not_ready`.
+    owner_sub = models.CharField(max_length=255, blank=True, default='')
     status = models.CharField(max_length=10, choices=RUN_STATUS_CHOICES, default='running')
     # Une ligne par étape effectivement jouée : [{index, label, state, note}].
     # `state` ∈ {'done', 'failed'} — jamais 'running', ce champ n'est écrit

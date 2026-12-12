@@ -5,27 +5,25 @@ from django.conf import settings
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.http import content_disposition_header
 from rest_framework import viewsets
 from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import prompts
-from .ai_client import AIError, AINotConfigured, complete_json
+from . import lab_ai, prompts
+from .ai_client import complete_json
+from .ai_errors import ai_error_response
 from .ai_pilot import MAX_ITERATIONS, PilotError, next_action
 from .downloads import list_downloads, resolve_download
-from .models import (
-    PROVIDER_CHOICES, RUN_STATUS_CHOICES, AIProviderConfig, EngineTicket, Robot, RobotRun,
-)
-from .serializers import AIProviderConfigSerializer, RobotSerializer
+from .models import RUN_STATUS_CHOICES, EngineTicket, Robot, RobotRun
+from .serializers import RobotSerializer
 from .url_policy import raison_refus
 from .steps import (
     StepError, invented_selectors, last_run_summary, loop_issues, restore_context,
     schema_payload, steps_for_prompt, validate_steps,
 )
-
-_VALID_PROVIDERS = {key for key, _ in PROVIDER_CHOICES}
 
 
 class RobotViewSet(viewsets.ModelViewSet):
@@ -38,32 +36,6 @@ class RobotViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(owner_email=self.request.user.email)
-
-
-class AIProviderConfigView(APIView):
-    """
-    GET/PUT /api/ai-config/<provider>/ — configuration IA de l'utilisateur courant
-    pour un fournisseur donné (claude ou mistral).
-    """
-
-    def _get_or_create(self, request, provider):
-        if provider not in _VALID_PROVIDERS:
-            raise NotFound(f"Fournisseur inconnu : '{provider}'.")
-        config, _ = AIProviderConfig.objects.get_or_create(
-            owner_email=request.user.email, provider=provider,
-        )
-        return config
-
-    def get(self, request, provider):
-        config = self._get_or_create(request, provider)
-        return Response(AIProviderConfigSerializer(config).data)
-
-    def put(self, request, provider):
-        config = self._get_or_create(request, provider)
-        serializer = AIProviderConfigSerializer(config, data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(AIProviderConfigSerializer(config).data)
 
 
 def _start_url_refusee(robot):
@@ -103,6 +75,11 @@ class RunTicketView(APIView):
     """
     POST /api/robots/<id>/run-ticket/ — ouvre une exécution : crée le RobotRun
     (qui porte l'autorisation des fichiers téléchargés) et le ticket WS associé.
+
+    Le run mémorise le `sub` du lanceur : c'est en son nom que les étapes
+    « tâche IA » seront payées (`AIStepView`). Un paramètre `provider` envoyé par
+    un ancien frontend est accepté et ignoré (chantier « modal-ia » : un seul
+    modèle sert l'app).
     """
 
     def post(self, request, pk):
@@ -117,24 +94,22 @@ class RunTicketView(APIView):
         if refus:
             return refus
 
-        provider = (request.data.get('provider') or '').strip()
-        if provider and provider not in _VALID_PROVIDERS:
-            return Response({'detail': f"Fournisseur inconnu : « {provider} »."}, status=400)
-
-        # Une étape « tâche IA » ne peut pas s'exécuter sans fournisseur : le dire
-        # au lancement vaut mieux que d'échouer au milieu du parcours.
+        # Une étape « tâche IA » échouerait au milieu du parcours si l'IA de
+        # l'app n'est pas activée pour cette personne : le dire au lancement.
+        # `status` ne fait que demander la clé à oauth-hub, sans appeler le modèle.
         needs_ai = any(step.get('action') == 'ai_task' for step in robot.steps)
-        if needs_ai and not provider:
-            return Response(
-                {'detail': "Ce parcours contient une étape « tâche IA » : "
-                           "choisissez le fournisseur IA qui doit la piloter."},
-                status=400,
-            )
+        if needs_ai:
+            try:
+                etat = lab_ai.status(user_token=request.auth)
+            except lab_ai.LabAIError as exc:
+                return ai_error_response(exc)
+            if not etat['ready']:
+                return ai_error_response(lab_ai.LabAIError(etat['code']))
 
         EngineTicket.objects.filter(robot=robot, consumed_at__isnull=True).delete()
 
         run = RobotRun.objects.create(
-            robot=robot, owner_email=request.user.email, ai_provider=provider,
+            robot=robot, owner_email=request.user.email, owner_sub=request.user.sub,
         )
         ticket = EngineTicket.objects.create(
             robot=robot, owner_email=request.user.email, mode='run', run=run,
@@ -258,7 +233,6 @@ class VerifyTicketView(APIView):
             # d'enregistrement n'a aucune raison de le connaître.
             'steps': ticket.robot.steps if ticket.mode == 'run' else [],
             'variables': ticket.robot.variables if ticket.mode == 'run' else {},
-            'ai_provider': ticket.run.ai_provider if ticket.run_id else '',
             'max_ai_iterations': MAX_ITERATIONS,
         })
 
@@ -269,10 +243,17 @@ class AIStepView(APIView):
     « tâche IA » : reçoit l'état de la page, renvoie l'action suivante.
 
     Authentifié par secret partagé (X-Engine-Key), comme verify-ticket. C'est
-    Django qui appelle le fournisseur IA : la clé de l'utilisateur, déchiffrée
-    seulement ici, n'entre jamais dans le conteneur `engine/`.
+    Django qui appelle l'IA du lab, au nom du **propriétaire du run**
+    (`on_behalf_of` = `RobotRun.owner_sub`, mémorisé au lancement) : `engine/` ne
+    choisit ni l'utilisateur ni le compte qui paie, et ne voit aucune clé.
+
+    Ordre des contrôles : clé du moteur, run existant, **run encore `running`
+    (409, avant tout appel à l'IA)**, `sub` mémorisé, corps. Un run antérieur à la
+    migration 0009 n'a pas de `sub` : réponse `ai_not_ready` (409), la même que
+    pour une IA non activée — relancer le robot suffit.
 
     Body : {run_id, objective, expected_result, page, history}
+    Erreurs de l'IA : `{"code": "ai_<code>", "detail", "manage_url"?}` (I3).
     """
 
     authentication_classes = []
@@ -286,11 +267,13 @@ class AIStepView(APIView):
         if isinstance(run_id, bool) or not str(run_id).isdigit():
             return Response({'detail': 'run_id invalide.'}, status=400)
         run = get_object_or_404(RobotRun, pk=int(run_id))
-        if not run.ai_provider:
-            return Response(
-                {'detail': "Aucun fournisseur IA n'a été choisi pour cette exécution."},
-                status=409,
-            )
+        # Une exécution terminée ne pilote plus rien : sans ce contrôle, quiconque
+        # détient la clé du moteur pouvait faire facturer la clé IA de n'importe
+        # quel utilisateur en citant l'identifiant d'un ancien run.
+        if run.status != 'running':
+            return Response({'detail': 'Cette exécution est terminée.'}, status=409)
+        if not run.owner_sub:
+            return ai_error_response(lab_ai.LabAIError('not_ready'))
 
         objective = (request.data.get('objective') or '').strip()
         if not objective:
@@ -302,17 +285,18 @@ class AIStepView(APIView):
 
         try:
             action = next_action(
-                run.owner_email,
-                run.ai_provider,
                 objective,
                 (request.data.get('expected_result') or '').strip(),
                 page,
                 request.data.get('history') or [],
+                on_behalf_of=run.owner_sub,
             )
-        except AINotConfigured as exc:
-            return Response({'detail': str(exc)}, status=409)
-        except (AIError, PilotError) as exc:
-            return Response({'detail': str(exc)}, status=502)
+        except lab_ai.LabAIError as exc:
+            return ai_error_response(exc)
+        except PilotError as exc:
+            # Réponse lisible mais action inexécutable : même code que du JSON
+            # non conforme, avec la raison (phrase de l'app) pour le journal du run.
+            return ai_error_response(lab_ai.LabAIError('bad_response'), detail=str(exc))
 
         return Response(action)
 
@@ -348,13 +332,15 @@ class RunDownloadView(APIView):
             raise NotFound('Fichier introuvable (ou déjà récupéré).')
 
         payload = path.read_bytes()
-        # Suppression seulement après lecture réussie : un échec de lecture ne
-        # doit pas faire disparaître le fichier sans que personne ne l'ait eu.
-        path.unlink(missing_ok=True)
-
         response = HttpResponse(payload, content_type='application/octet-stream')
-        response['Content-Disposition'] = f'attachment; filename="{path.name}"'
+        # Le nom vient d'un site tiers : guillemets, `;` ou caractères non ASCII
+        # sont échappés ou encodés (RFC 6266) au lieu d'être recopiés dans l'en-tête.
+        response['Content-Disposition'] = content_disposition_header(True, path.name)
         response['Content-Length'] = str(len(payload))
+        # Suppression seulement une fois la réponse prête : un échec de lecture
+        # ou d'en-tête ne doit pas faire disparaître le fichier sans que
+        # personne ne l'ait eu.
+        path.unlink(missing_ok=True)
         return response
 
 
@@ -426,7 +412,8 @@ class AssistantView(APIView):
     """
     POST /api/robots/<id>/assistant/ — demande à l'IA une modification du parcours.
 
-    Body : {instruction: str, provider: 'claude'|'mistral', history: [...]}
+    Body : {instruction: str, history: [...]} — un `provider` envoyé par un ancien
+    frontend est ignoré. Payé par la personne (`user_token` = son jeton).
     Renvoie une *proposition* ({steps, variables, explanation, warnings}) — rien
     n'est enregistré ici. L'utilisateur relit puis applique via le PATCH
     habituel : aucun contenu généré n'est appliqué sans validation humaine, et
@@ -456,11 +443,8 @@ class AssistantView(APIView):
             raise PermissionDenied("Ce robot ne vous appartient pas.")
 
         instruction = (request.data.get('instruction') or '').strip()
-        provider = (request.data.get('provider') or '').strip()
         if not instruction:
             return Response({'detail': 'Instruction vide.'}, status=400)
-        if provider not in _VALID_PROVIDERS:
-            return Response({'detail': f"Fournisseur inconnu : « {provider} »."}, status=400)
 
         history = _clean_history(request.data.get('history'))
         shown_levels = {}
@@ -470,8 +454,8 @@ class AssistantView(APIView):
             result = None
             for round_index in range(MAX_CONTEXT_ROUNDS + 1):
                 result = complete_json(
-                    request.user.email, provider, prompts.SYSTEM, message,
-                    prompts.RESPONSE_SCHEMA, history=history,
+                    prompts.SYSTEM, message, prompts.RESPONSE_SCHEMA, history=history,
+                    user_token=request.auth,
                 )
                 requested = [
                     i for i in (result.get('need_more_context') or [])
@@ -490,10 +474,8 @@ class AssistantView(APIView):
                 for i in requested:
                     shown_levels[i] = shown_levels.get(i, 0) + 1
                 message = self._build_message(robot, instruction, shown_levels)
-        except AINotConfigured as exc:
-            return Response({'detail': str(exc)}, status=409)
-        except AIError as exc:
-            return Response({'detail': str(exc)}, status=502)
+        except lab_ai.LabAIError as exc:
+            return ai_error_response(exc)
 
         try:
             steps = validate_steps(result.get('steps'))
