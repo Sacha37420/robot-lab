@@ -19,28 +19,40 @@ function repondre(status, body) {
   });
 }
 
-test('ai_not_ready : détail, code et lien relayés', async () => {
-  repondre(409, { code: 'ai_not_ready', detail: "L'IA de cette application n'est pas activée pour ce compte.",
-                  manage_url: '/oauth-hub/ai?app=robot-lab' });
+test('ai_not_ready : corps as_dict relayé entier, sans rien y ajouter', async () => {
+  const corps = { code: 'ai_not_ready',
+                  detail: "L'IA de cette application est en cours de construction dans votre compte Modal : réessayez dans quelques minutes.",
+                  manage_url: '/oauth-hub/ai?app=robot-lab', manage_label: 'Suivre la construction',
+                  state: 'building' };
+  repondre(409, corps);
   const r = await runAiTask(page, etape, { runId: 1, maxIterations: 3, report: () => {} });
   assert.equal(r.ok, false);
-  assert.match(r.note, /pas activée/);
-  assert.equal(r.code, 'ai_not_ready');
-  assert.equal(r.manageUrl, '/oauth-hub/ai?app=robot-lab');
+  assert.match(r.note, /construction/);
+  assert.deepEqual(r.aiError, corps);
 });
 
-test('un lien ou un code hors de la forme attendue n’est pas relayé', async () => {
-  repondre(409, { code: 'pas<un>code', detail: 'x', manage_url: 'https://ailleurs.example/' });
+test('ai_budget : lien vers « Mes clés » et son libellé relayés', async () => {
+  const corps = { code: 'ai_budget', detail: "Crédit Modal du mois presque épuisé : l'IA reprend le mois prochain.",
+                  manage_url: '/oauth-hub/keys', manage_label: 'Voir ma consommation Modal' };
+  repondre(409, corps);
   const r = await runAiTask(page, etape, { runId: 1, maxIterations: 3, report: () => {} });
-  assert.equal(r.code, undefined);
-  assert.equal(r.manageUrl, undefined);
+  assert.deepEqual(r.aiError, corps);
+});
+
+test('code hors forme : rien relayé ; clés inconnues ou non textuelles écartées', async () => {
+  repondre(409, { code: 'pas<un>code', detail: 'x', manage_url: 'https://ailleurs.example/' });
+  let r = await runAiTask(page, etape, { runId: 1, maxIterations: 3, report: () => {} });
+  assert.equal(r.aiError, undefined);
+  repondre(502, { code: 'ai_bad_response', detail: 'd', autre: 'x', state: 42, manage_url: 'y'.repeat(600) });
+  r = await runAiTask(page, etape, { runId: 1, maxIterations: 3, report: () => {} });
+  assert.deepEqual(r.aiError, { code: 'ai_bad_response', detail: 'd' });
 });
 
 test('ancienne réponse sans code (run terminé) : détail seul', async () => {
   repondre(409, { detail: 'Cette exécution est terminée.' });
   const r = await runAiTask(page, etape, { runId: 1, maxIterations: 3, report: () => {} });
   assert.match(r.note, /terminée/);
-  assert.equal(r.code, undefined);
+  assert.equal(r.aiError, undefined);
 });
 
 test('action reçue : la tâche aboutit', async () => {

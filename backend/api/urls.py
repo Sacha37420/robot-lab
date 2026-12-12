@@ -1,6 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from . import lab_ai
 from .views import (
     AIStepView, AssistantView, RecordingTicketView, RobotViewSet,
     RunDownloadListView, RunDownloadView, RunResultView, RunTicketView, StepSchemaView,
@@ -13,6 +14,8 @@ router.register('robots', RobotViewSet, basename='robot')
 urlpatterns = [
     # `ai-config/<provider>/` (saisie d'une clé Claude/Mistral) retirée par le
     # chantier « modal-ia » : l'IA passe par oauth-hub, plus aucune clé ici.
+    # État de l'IA de l'app pour la personne connectée (I3 v7) : bandeau du frontend.
+    path('ai-status/', lab_ai.status_view),
     # Vocabulaire d'étapes pour l'éditeur manuel — cf. steps.schema_payload().
     path('step-schema/', StepSchemaView.as_view()),
     path('robots/<int:pk>/recording-ticket/', RecordingTicketView.as_view()),

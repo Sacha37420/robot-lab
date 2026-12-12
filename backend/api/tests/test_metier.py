@@ -88,7 +88,7 @@ class TicketsTests(CasRobot):
         reseau = reseau_ia(self, hub=[hub_409('not_ready')])
         r = self.alice.post(url, {}, format='json')
         self.assertEqual(r.status_code, 409)
-        self.assertEqual(r.json()['code'], 'ai_not_ready')
+        self.assertEqual(r.json(), lab_ai.LabAIError('not_ready').as_dict())
         self.assertEqual(r.json()['manage_url'], MANAGE_URL)
         self.assertEqual((RobotRun.objects.count(), EngineTicket.objects.count()), (0, 0))
         # Demandé avec le jeton de la personne, sans jamais appeler le modèle.
@@ -422,10 +422,9 @@ class AssistantTests(CasRobot):
                 self.ia.side_effect = lab_ai.LabAIError(code)
                 r = self._demander()
                 self.assertEqual(r.status_code, statut)
-                attendu = {'code': f'ai_{code}', 'detail': lab_ai._ERRORS[code][1]}
-                if code in ('not_ready', 'budget'):
-                    attendu['manage_url'] = MANAGE_URL
-                self.assertEqual(r.json(), attendu)
+                # Corps I3 v7, tel quel : libellé du lien et adresse viennent de lab_ai.
+                self.assertEqual(r.json(), lab_ai.LabAIError(code).as_dict())
+                self.assertEqual('manage_label' in r.json(), code in ('not_ready', 'budget'))
 
     def test_elargissement_de_contexte_borne(self):
         """L'IA redemande sans cesse du contexte : le nombre d'appels facturés est borné."""
@@ -552,8 +551,8 @@ class PiloteIATests(CasRobot):
         RobotRun.objects.filter(pk=self.run.pk).update(owner_sub='')
         r = self._etape()
         self.assertEqual(r.status_code, 409)
-        self.assertEqual(r.json(), {'code': 'ai_not_ready', 'detail': lab_ai._ERRORS['not_ready'][1],
-                                    'manage_url': MANAGE_URL})
+        self.assertEqual(r.json(), lab_ai.LabAIError('not_ready').as_dict())
+        self.assertEqual(r.json()['manage_url'], MANAGE_URL)
         self.assertEqual(self.net.appels, [])
 
     def test_page_sans_element_aucun_index_acceptable(self):

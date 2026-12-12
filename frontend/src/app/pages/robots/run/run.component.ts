@@ -1,6 +1,9 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { ApiService, Robot, RunLogLine, aiManageUrl } from '../../../core/api.service';
+import { ApiService, Robot, RunLogLine } from '../../../core/api.service';
+import { AiErrorComponent } from '../../../shared/lab-ai/ai-error.component';
+import { AiStatusBannerComponent } from '../../../shared/lab-ai/ai-status-banner.component';
+import { readAiError } from '../../../shared/lab-ai/lab-ai';
 
 type EngineMessage =
   | { type: 'ready'; startUrl: string; mode: string }
@@ -11,7 +14,8 @@ type EngineMessage =
   | { type: 'ai_done'; note: string }
   | { type: 'note'; index: number; note: string }
   | { type: 'download'; name: string; size: number }
-  | { type: 'failed'; index: number; label: string; message: string; code?: string; manage_url?: string }
+  // `ai_error` : corps `ai_*` de Django relayé tel quel par engine/ (I3 v7).
+  | { type: 'failed'; index: number; label: string; message: string; ai_error?: unknown }
   | { type: 'finished'; total: number }
   | { type: 'error'; message: string };
 
@@ -32,7 +36,7 @@ interface DownloadedFile {
 @Component({
   selector: 'app-run',
   standalone: true,
-  imports: [RouterLink],
+  imports: [RouterLink, AiStatusBannerComponent, AiErrorComponent],
   templateUrl: './run.component.html',
   styleUrl: './run.component.scss',
 })
@@ -46,9 +50,9 @@ export class RunComponent implements OnInit, OnDestroy {
 
   robot = signal<Robot | null>(null);
   needsAi = signal(false);
-  /** Lien « Activer l'IA de cette application » quand l'IA n'est pas prête pour
-   *  cette personne (au lancement, ou pendant une étape « tâche IA »). */
-  manageUrl = signal<string | null>(null);
+  /** Erreur de l'IA du lab (au lancement, ou pendant une étape « tâche IA ») :
+   *  corps `ai_*` affiché par `<app-ai-error>` — phrase et lien viennent du backend. */
+  aiError = signal<unknown>(null);
 
   status = signal<'loading' | 'ready' | 'connecting' | 'running' | 'finished' | 'failed'>('loading');
   message = signal<string | null>(null);
@@ -79,7 +83,7 @@ export class RunComponent implements OnInit, OnDestroy {
   start(): void {
     this.status.set('connecting');
     this.message.set(null);
-    this.manageUrl.set(null);
+    this.aiError.set(null);
     this.log.set([]);
     this.files.set([]);
     this.progress.set(null);
@@ -88,10 +92,14 @@ export class RunComponent implements OnInit, OnDestroy {
       next: ({ ticket, run_id }) => { this.runId = run_id; this.connect(ticket); },
       error: (err) => {
         this.status.set('failed');
-        this.manageUrl.set(aiManageUrl(err?.error));
-        this.message.set(
-          err?.error?.detail ?? "Impossible de lancer ce robot (une exécution est peut-être déjà en cours).",
-        );
+        if (readAiError(err)) {
+          this.aiError.set(err);
+          this.message.set(null);
+        } else {
+          this.message.set(
+            err?.error?.detail ?? "Impossible de lancer ce robot (une exécution est peut-être déjà en cours).",
+          );
+        }
       },
     });
   }
@@ -165,8 +173,13 @@ export class RunComponent implements OnInit, OnDestroy {
 
       case 'failed':
         this.status.set('failed');
-        this.message.set(`Étape ${msg.index} — ${msg.label} : ${msg.message}`);
-        this.manageUrl.set(aiManageUrl(msg));
+        if (readAiError(msg.ai_error)) {
+          // La phrase de l'IA est dans `<app-ai-error>` : ne pas la répéter ici.
+          this.aiError.set(msg.ai_error);
+          this.message.set(`Étape ${msg.index} — ${msg.label}`);
+        } else {
+          this.message.set(`Étape ${msg.index} — ${msg.label} : ${msg.message}`);
+        }
         this.log.update(lines =>
           lines.map(l => (l.state === 'running' ? { ...l, state: 'failed' as const } : l)),
         );

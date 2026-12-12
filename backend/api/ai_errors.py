@@ -1,13 +1,11 @@
-"""Réponse uniforme d'une vue quand l'IA du lab échoue — chantier « modal-ia » (I3).
+"""Réponse uniforme d'une vue quand l'IA du lab échoue — chantier « modal-ia » (I3 v7).
 
-Forme : `{"code": "ai_<code>", "detail": <phrase fixe>, "manage_url"?: ...}` avec le
-statut HTTP de l'erreur (`ai_not_ready` 409, `ai_budget` 409, `ai_not_allowed` 403,
-`ai_warming` 503, `ai_timeout` 504, `ai_unavailable` 502, `ai_bad_response` 502).
-`manage_url` (« /oauth-hub/ai?app=robot-lab ») n'est présent que pour `not_ready` et
-`budget` : le frontend en fait un lien « Activer l'IA de cette application ».
+Le corps est **toujours** `LabAIError.as_dict()` (`code` `ai_<code>`, `detail`, et
+selon le cas `manage_url`, `manage_label`, `state`), avec le statut HTTP de
+l'erreur. Rien n'est recalculé ici : libellé et lien viennent de `lab_ai.py`.
 
-Le `detail` est celui de `LabAIError`, sauf si l'appelant en donne un autre (phrase
-de l'app, jamais un texte d'exception tiers).
+Seule latitude : remplacer `detail` par une phrase de l'app (jamais un texte
+d'exception tiers) — cas de l'action du pilote inexécutable (`PilotError`).
 """
 from rest_framework.response import Response
 
@@ -15,9 +13,9 @@ from .lab_ai import LabAIError
 
 
 def ai_error_body(exc: LabAIError, detail: str | None = None) -> dict:
-    body = {'code': f'ai_{exc.code}', 'detail': detail or exc.detail}
-    if exc.manage_url:
-        body['manage_url'] = exc.manage_url
+    body = exc.as_dict()
+    if detail:
+        body['detail'] = detail
     return body
 
 

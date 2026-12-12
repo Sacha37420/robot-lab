@@ -15,11 +15,29 @@ const ACTION_TIMEOUT_MS = 15000;
 // bloquée retiendrait le mutex de engine/ indéfiniment.
 const DECISION_TIMEOUT_MS = 120000;
 
-// Erreur de l'IA du lab rendue par Django (`{"code": "ai_<code>", "detail",
-// "manage_url"?}`, chantier « modal-ia ») : seuls un code de cette forme et un lien
-// vers la page « Mes IA » d'oauth-hub sont relayés au navigateur.
+// Erreur de l'IA du lab rendue par Django : `LabAIError.as_dict()` (chantier
+// « modal-ia », I3 v7) — `{"code": "ai_<code>", "detail", "manage_url"?,
+// "manage_label"?, "state"?}`. engine/ la relaie au navigateur **telle quelle** :
+// rien n'y est ajouté ni réécrit (libellé et lien viennent de `lab_ai.py`). Il ne
+// garde que ces cinq clés, en chaînes de longueur raisonnable, et seulement si
+// `code` a la forme `ai_<code>` ; le composant `ai-error` du frontend ne fait un
+// lien que d'un `manage_url` sous `/oauth-hub/` de l'origine.
 const AI_CODE = /^ai_[a-z_]{1,30}$/;
-const MANAGE_URL = /^\/oauth-hub\/ai\?app=[a-z0-9-]{1,63}$/;
+const AI_KEYS = ['code', 'detail', 'manage_url', 'manage_label', 'state'];
+const AI_MAX_LEN = 500;
+
+/** Corps `ai_*` de Django réduit à ses clés connues, ou `null`. Exporté pour les tests. */
+export function aiErrorBody(body) {
+  if (!body || typeof body !== 'object' || typeof body.code !== 'string' || !AI_CODE.test(body.code)) {
+    return null;
+  }
+  const out = {};
+  for (const key of AI_KEYS) {
+    const v = body[key];
+    if (typeof v === 'string' && v.length <= AI_MAX_LEN) out[key] = v;
+  }
+  return out;
+}
 
 export async function askBackend(payload) {
   const res = await fetch(`${BACKEND_URL}/api/internal/ai-step/`, {
@@ -32,10 +50,8 @@ export async function askBackend(payload) {
     const body = await res.json().catch(() => ({}));
     const detail = typeof body.detail === 'string' && body.detail ? body.detail : null;
     const err = new Error(detail || `Décision IA refusée (${res.status})`);
-    if (typeof body.code === 'string' && AI_CODE.test(body.code)) err.aiCode = body.code;
-    if (typeof body.manage_url === 'string' && MANAGE_URL.test(body.manage_url)) {
-      err.manageUrl = body.manage_url;
-    }
+    const aiError = aiErrorBody(body);
+    if (aiError) err.aiError = aiError;
     throw err;
   }
   return res.json();
@@ -90,9 +106,9 @@ function describeAction(action, page) {
 
 /**
  * Pilote une étape `ai_task`. `report(payload)` remonte chaque tour au client.
- * Résout `{ok, note, code?, manageUrl?}` — ne lève que sur erreur d'infrastructure.
- * `code`/`manageUrl` : erreur de l'IA du lab (`ai_not_ready`…), pour le lien
- * « Activer l'IA de cette application » du navigateur.
+ * Résout `{ok, note, aiError?}` — ne lève que sur erreur d'infrastructure.
+ * `aiError` : corps `ai_*` de Django (`ai_not_ready`…), relayé tel quel au
+ * navigateur, qui en tire la phrase et le lien de gestion.
  */
 export async function runAiTask(page, step, { runId, maxIterations, report }) {
   const history = [];
@@ -114,9 +130,7 @@ export async function runAiTask(page, step, { runId, maxIterations, report }) {
       return {
         ok: false,
         note: `Décision IA impossible : ${err.message || err}`,
-        // `aiCode` et non `code` : une DOMException (délai) a son propre `code` numérique.
-        code: err.aiCode,
-        manageUrl: err.manageUrl,
+        aiError: err.aiError,
       };
     }
 

@@ -1,5 +1,10 @@
 """Champ de modèle chiffré au repos — coffre de l'app (`VAULT_ENCRYPTION_KEY`).
 
+Depuis le 2026-12-12 (chantier « modal-ia »), plus aucun modèle n'utilise ce champ :
+les clés d'IA qu'il chiffrait sont purgées (migrations 0008, 0009) et l'IA passe par
+le compte Modal de chaque utilisateur (`api/lab_ai.py`). Le module reste parce que
+les migrations 0001 et 0007 l'importent.
+
 Clé : `settings.VAULT_ENCRYPTION_KEY`, clé Fernet propre au coffre, sans lien
 avec `SECRET_KEY`. Avant le 2026-10-31, la clé était dérivée de `SECRET_KEY` :
 faire tourner `SECRET_KEY` détruisait en silence tous les secrets, et une fuite
