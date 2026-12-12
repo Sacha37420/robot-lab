@@ -20,16 +20,9 @@
 
       @if (needsAi()) {
         <p class="hint">
-          Ce parcours contient une étape « tâche IA » : choisissez le fournisseur qui
-          la pilotera. C'est votre clé qui sera utilisée.
+          Ce parcours contient une étape « tâche IA » : elle est pilotée par l'IA du lab,
+          sur votre propre compte Modal.
         </p>
-        <label class="field">
-          <span>Fournisseur IA</span>
-          <select [(ngModel)]="provider">
-            <option value="claude">Claude</option>
-            <option value="mistral">Mistral</option>
-          </select>
-        </label>
       }
 
       <button type="button" class="btn-primary" (click)="start()">Lancer le robot</button>
@@ -41,6 +34,11 @@
   }
   @if (status() === 'failed' && message()) {
     <p class="error">{{ message() }}</p>
+  }
+  @if (status() === 'failed' && manageUrl(); as url) {
+    <p class="manage">
+      <a class="btn-secondary" [href]="url">Activer l'IA de cette application</a>
+    </p>
   }
   @if (status() === 'finished') {
     <p class="saved">Exécution terminée.</p>

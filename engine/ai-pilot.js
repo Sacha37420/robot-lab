@@ -1,9 +1,9 @@
 // Boucle de pilotage d'une étape « tâche IA » (Lot 5).
 //
 // engine/ conduit le navigateur ; Django décide. À chaque tour : résumer la page
-// → demander l'action à Django (qui appelle le fournisseur IA avec la clé de
-// l'utilisateur) → exécuter → recommencer, jusqu'à `finish`, `fail`, ou le
-// plafond d'itérations.
+// → demander l'action à Django (qui appelle l'IA du lab au nom du lanceur du run ;
+// engine/ ne voit ni clé ni jeton) → exécuter → recommencer, jusqu'à `finish`,
+// `fail`, ou le plafond d'itérations.
 
 import { selectorFor, summarize } from './page-summary.js';
 import { assertNavigable } from './url-guard.js';
@@ -15,7 +15,13 @@ const ACTION_TIMEOUT_MS = 15000;
 // bloquée retiendrait le mutex de engine/ indéfiniment.
 const DECISION_TIMEOUT_MS = 120000;
 
-async function askBackend(payload) {
+// Erreur de l'IA du lab rendue par Django (`{"code": "ai_<code>", "detail",
+// "manage_url"?}`, chantier « modal-ia ») : seuls un code de cette forme et un lien
+// vers la page « Mes IA » d'oauth-hub sont relayés au navigateur.
+const AI_CODE = /^ai_[a-z_]{1,30}$/;
+const MANAGE_URL = /^\/oauth-hub\/ai\?app=[a-z0-9-]{1,63}$/;
+
+export async function askBackend(payload) {
   const res = await fetch(`${BACKEND_URL}/api/internal/ai-step/`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Engine-Key': ENGINE_KEY },
@@ -24,7 +30,13 @@ async function askBackend(payload) {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail || `Décision IA refusée (${res.status})`);
+    const detail = typeof body.detail === 'string' && body.detail ? body.detail : null;
+    const err = new Error(detail || `Décision IA refusée (${res.status})`);
+    if (typeof body.code === 'string' && AI_CODE.test(body.code)) err.aiCode = body.code;
+    if (typeof body.manage_url === 'string' && MANAGE_URL.test(body.manage_url)) {
+      err.manageUrl = body.manage_url;
+    }
+    throw err;
   }
   return res.json();
 }
@@ -78,7 +90,9 @@ function describeAction(action, page) {
 
 /**
  * Pilote une étape `ai_task`. `report(payload)` remonte chaque tour au client.
- * Résout `{ok, note}` — ne lève que sur erreur d'infrastructure.
+ * Résout `{ok, note, code?, manageUrl?}` — ne lève que sur erreur d'infrastructure.
+ * `code`/`manageUrl` : erreur de l'IA du lab (`ai_not_ready`…), pour le lien
+ * « Activer l'IA de cette application » du navigateur.
  */
 export async function runAiTask(page, step, { runId, maxIterations, report }) {
   const history = [];
@@ -97,7 +111,13 @@ export async function runAiTask(page, step, { runId, maxIterations, report }) {
         history,
       });
     } catch (err) {
-      return { ok: false, note: `Décision IA impossible : ${err.message || err}` };
+      return {
+        ok: false,
+        note: `Décision IA impossible : ${err.message || err}`,
+        // `aiCode` et non `code` : une DOMException (délai) a son propre `code` numérique.
+        code: err.aiCode,
+        manageUrl: err.manageUrl,
+      };
     }
 
     const label = describeAction(action, summary);

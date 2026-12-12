@@ -360,7 +360,10 @@ async function replay(ws, page, ticket, pendingDownloads) {
           maxIterations: ticket.max_ai_iterations,
           report: (payload) => send(ws, payload),
         });
-        if (!outcome.ok) throw new Error(outcome.note);
+        if (!outcome.ok) {
+          throw Object.assign(new Error(outcome.note),
+            { aiCode: outcome.code, manageUrl: outcome.manageUrl });
+        }
         send(ws, { type: 'ai_done', note: outcome.note });
         if (step.save_as) memory[step.save_as] = outcome.note;
       } else {
@@ -378,6 +381,9 @@ async function replay(ws, page, ticket, pendingDownloads) {
         index: i + 1,
         label: describe(step),
         message: String(err.message || err),
+        // Erreur de l'IA du lab : le navigateur propose le lien « Activer l'IA ».
+        ...(err.aiCode ? { code: err.aiCode } : {}),
+        ...(err.manageUrl ? { manage_url: err.manageUrl } : {}),
       });
       return;
     }

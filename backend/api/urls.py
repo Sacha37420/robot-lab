@@ -2,7 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
-    AIProviderConfigView, AIStepView, AssistantView, RecordingTicketView, RobotViewSet,
+    AIStepView, AssistantView, RecordingTicketView, RobotViewSet,
     RunDownloadListView, RunDownloadView, RunResultView, RunTicketView, StepSchemaView,
     VerifyTicketView,
 )
@@ -11,7 +11,8 @@ router = DefaultRouter()
 router.register('robots', RobotViewSet, basename='robot')
 
 urlpatterns = [
-    path('ai-config/<str:provider>/', AIProviderConfigView.as_view()),
+    # `ai-config/<provider>/` (saisie d'une clé Claude/Mistral) retirée par le
+    # chantier « modal-ia » : l'IA passe par oauth-hub, plus aucune clé ici.
     # Vocabulaire d'étapes pour l'éditeur manuel — cf. steps.schema_payload().
     path('step-schema/', StepSchemaView.as_view()),
     path('robots/<int:pk>/recording-ticket/', RecordingTicketView.as_view()),

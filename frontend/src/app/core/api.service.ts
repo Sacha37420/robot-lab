@@ -3,13 +3,20 @@ import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { apiUrl, engineUrl } from './env';
 
-export type AIProvider = 'claude' | 'mistral';
+/** Erreur de l'IA du lab rendue par l'API (chantier « modal-ia ») :
+ *  `{code: "ai_<code>", detail, manage_url?}`. `manage_url` (« /oauth-hub/ai?app=… »)
+ *  mène à la page où la personne active l'IA de cette application. */
+export interface AiErrorBody {
+  code?: string;
+  detail?: string;
+  manage_url?: string;
+}
 
-export interface AIProviderConfig {
-  provider: AIProvider;
-  model_name: string;
-  has_key: boolean;
-  updated_at: string;
+/** Lien « Activer l'IA » d'une réponse d'erreur, s'il y en a un et qu'il reste sur
+ *  le lab (chemin absolu sous /oauth-hub/). */
+export function aiManageUrl(body: AiErrorBody | null | undefined): string | null {
+  const url = body?.manage_url;
+  return typeof url === 'string' && url.startsWith('/oauth-hub/') ? url : null;
 }
 
 /** Point d'impact d'un clic DANS l'élément (w/h : ses dimensions à
@@ -134,14 +141,6 @@ export class ApiService {
     return engineUrl();
   }
 
-  getAiConfig(provider: AIProvider): Observable<AIProviderConfig> {
-    return this.http.get<AIProviderConfig>(`${this.base}/api/ai-config/${provider}/`);
-  }
-
-  saveAiConfig(provider: AIProvider, payload: { api_key?: string; model_name?: string }): Observable<AIProviderConfig> {
-    return this.http.put<AIProviderConfig>(`${this.base}/api/ai-config/${provider}/`, payload);
-  }
-
   getRobots(): Observable<Robot[]> {
     return this.http.get<Robot[]>(`${this.base}/api/robots/`);
   }
@@ -166,9 +165,9 @@ export class ApiService {
     return this.http.post<{ ticket: string }>(`${this.base}/api/robots/${id}/recording-ticket/`, {});
   }
 
-  getRunTicket(id: number, provider?: AIProvider): Observable<{ ticket: string; run_id: number }> {
+  getRunTicket(id: number): Observable<{ ticket: string; run_id: number }> {
     return this.http.post<{ ticket: string; run_id: number }>(
-      `${this.base}/api/robots/${id}/run-ticket/`, provider ? { provider } : {},
+      `${this.base}/api/robots/${id}/run-ticket/`, {},
     );
   }
 
@@ -210,11 +209,9 @@ export class ApiService {
     return this.http.get<{ actions: StepActionSchema[] }>(`${this.base}/api/step-schema/`);
   }
 
-  askAssistant(
-    id: number, instruction: string, provider: AIProvider, history: ChatTurn[] = [],
-  ): Observable<AssistantProposal> {
+  askAssistant(id: number, instruction: string, history: ChatTurn[] = []): Observable<AssistantProposal> {
     return this.http.post<AssistantProposal>(
-      `${this.base}/api/robots/${id}/assistant/`, { instruction, provider, history },
+      `${this.base}/api/robots/${id}/assistant/`, { instruction, history },
     );
   }
 }

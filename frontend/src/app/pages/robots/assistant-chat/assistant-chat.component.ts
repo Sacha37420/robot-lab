@@ -1,7 +1,7 @@
 import { Component, EventEmitter, Input, Output, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
-  AIProvider, ApiService, AssistantProposal, ChatTurn,
+  ApiService, AssistantProposal, ChatTurn, aiManageUrl,
 } from '../../../core/api.service';
 
 /** Un message du fil. Les tours de l'assistant portent la proposition qui les
@@ -13,6 +13,8 @@ interface ChatMessage {
   /** Proposition déjà chargée dans l'éditeur — évite de l'appliquer deux fois. */
   applied?: boolean;
   failed?: boolean;
+  /** Erreur « IA pas activée / budget » : lien vers la page d'activation d'oauth-hub. */
+  manageUrl?: string | null;
 }
 
 @Component({
@@ -33,7 +35,6 @@ export class AssistantChatComponent {
 
   messages = signal<ChatMessage[]>([]);
   instruction = '';
-  provider: AIProvider = 'claude';
   asking = signal(false);
 
   send(): void {
@@ -50,7 +51,7 @@ export class AssistantChatComponent {
     this.instruction = '';
     this.asking.set(true);
 
-    this.api.askAssistant(this.robotId, instruction, this.provider, history).subscribe({
+    this.api.askAssistant(this.robotId, instruction, history).subscribe({
       next: (proposal) => {
         this.asking.set(false);
         this.messages.update((list) => [...list, {
@@ -67,6 +68,7 @@ export class AssistantChatComponent {
           // Marqué en échec : ce tour n'est pas renvoyé dans l'historique, il ne
           // dit rien du parcours.
           failed: true,
+          manageUrl: aiManageUrl(err?.error),
         }]);
       },
     });

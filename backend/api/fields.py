@@ -14,6 +14,10 @@ une valeur historique en clair (antérieure au chiffrement) — rendue telle
 quelle, et rechiffrée par la migration.
 
 Fichier identique dans restauration et robot-lab (chantier « failles », I3).
+
+robot-lab : plus aucun modèle ne s'en sert depuis le chantier « modal-ia » (clés
+d'IA effacées puis retirées, migrations 0008 et 0009). Gardé parce que les
+migrations 0001 et 0007 l'importent.
 """
 import base64
 import hashlib

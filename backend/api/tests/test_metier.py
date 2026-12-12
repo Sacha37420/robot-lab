@@ -1,5 +1,5 @@
 """Règles métier : tickets du moteur, exécutions, validateur d'étapes, assistant,
-pilote IA, client IA (tentatives), fichiers téléchargés."""
+pilote IA, client IA (réponse JSON relue), fichiers téléchargés."""
 import json
 import os
 from datetime import timedelta
@@ -8,9 +8,11 @@ from urllib.parse import quote
 
 from django.utils import timezone
 
-from api import ai_client, ai_pilot, downloads, steps, views
-from api.models import TICKET_TTL_SECONDS, AIProviderConfig, EngineTicket, Robot, RobotRun
-from .outils import PARCOURS, CasRobot, creer_robot, moteur
+from api import ai_client, ai_pilot, downloads, lab_ai, steps, views
+from api.models import TICKET_TTL_SECONDS, EngineTicket, Robot, RobotRun
+from .outils import (
+    MANAGE_URL, PARCOURS, CasRobot, Rep, creer_robot, hub_409, modal_json, moteur, reseau_ia,
+)
 
 VERIFIER = '/api/internal/verify-ticket/'
 
@@ -30,8 +32,9 @@ class TicketsTests(CasRobot):
         r = self._verifier(t)
         self.assertEqual(r.status_code, 200)
         d = r.json()
-        self.assertEqual((d['mode'], d['steps'], d['variables'], d['run_id'], d['ai_provider']),
-                         ('record', [], {}, None, ''))
+        self.assertEqual((d['mode'], d['steps'], d['variables'], d['run_id']),
+                         ('record', [], {}, None))
+        self.assertNotIn('ai_provider', d)
         self.assertEqual((d['robot_id'], d['start_url']), (self.pk, 'https://exemple.test/'))
 
     def test_ticket_d_execution_livre_parcours_et_variables(self):
@@ -42,7 +45,10 @@ class TicketsTests(CasRobot):
                          ('run', PARCOURS, {'ref': ['A1', 'B2']}, rep.json()['run_id']))
         self.assertEqual(d['max_ai_iterations'], ai_pilot.MAX_ITERATIONS)
         run = RobotRun.objects.get(pk=rep.json()['run_id'])
-        self.assertEqual((run.owner_email, run.status, run.robot_id), ('alice@ssolab.local', 'running', self.pk))
+        self.assertEqual((run.owner_email, run.owner_sub, run.status, run.robot_id),
+                         ('alice@ssolab.local', 'sub-alice', 'running', self.pk))
+        # Sans étape « tâche IA », oauth-hub n'est pas interrogé.
+        self.assertEqual(self.reseau.appels, [])
 
     def test_usage_unique(self):
         t = self.alice.post(f'/api/robots/{self.pk}/recording-ticket/').json()['ticket']
@@ -76,20 +82,29 @@ class TicketsTests(CasRobot):
         self.assertEqual(r.status_code, 400)
         self.assertEqual((RobotRun.objects.count(), EngineTicket.objects.count()), (0, 0))
 
-    def test_fournisseur_ia_exige_pour_une_tache_ia(self):
+    def test_tache_ia_exige_l_ia_activee_au_lancement(self):
         robot = creer_robot(self.alice, steps=[{'action': 'ai_task', 'objective': 'lire le prix'}])
         url = f"/api/robots/{robot['id']}/run-ticket/"
-        self.assertEqual(self.alice.post(url, {}, format='json').status_code, 400)
-        self.assertEqual(self.alice.post(url, {'provider': 'openai'}, format='json').status_code, 400)
-        self.assertEqual(RobotRun.objects.count(), 0)
-        r = self.alice.post(url, {'provider': 'mistral'}, format='json')
-        self.assertEqual(r.status_code, 201)
-        self.assertEqual(RobotRun.objects.get().ai_provider, 'mistral')
-        self.assertEqual(self._verifier(r.json()['ticket']).json()['ai_provider'], 'mistral')
+        reseau = reseau_ia(self, hub=[hub_409('not_ready')])
+        r = self.alice.post(url, {}, format='json')
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()['code'], 'ai_not_ready')
+        self.assertEqual(r.json()['manage_url'], MANAGE_URL)
+        self.assertEqual((RobotRun.objects.count(), EngineTicket.objects.count()), (0, 0))
+        # Demandé avec le jeton de la personne, sans jamais appeler le modèle.
+        (_, _, kw), = reseau.vers('hub')
+        self.assertTrue(kw['headers']['Authorization'].startswith('Bearer ey'))
+        self.assertEqual(reseau.vers('modal'), [])
 
-    def test_fournisseur_inconnu_refuse_meme_sans_tache_ia(self):
+        reseau = reseau_ia(self)
+        r = self.alice.post(url, {}, format='json')
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(RobotRun.objects.get().owner_sub, 'sub-alice')
+        self.assertEqual(reseau.vers('modal'), [])
+
+    def test_ancien_parametre_provider_accepte_et_ignore(self):
         r = self.alice.post(f'/api/robots/{self.pk}/run-ticket/', {'provider': 'gpt'}, format='json')
-        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.status_code, 201)
 
     def test_supprimer_le_robot_emporte_tickets_et_executions(self):
         self.alice.post(f'/api/robots/{self.pk}/run-ticket/', {}, format='json')
@@ -343,8 +358,7 @@ class AssistantTests(CasRobot):
         self.addCleanup(mock.patch.stopall)
 
     def _demander(self, **corps):
-        return self.alice.post(self.url, {'instruction': 'retire la saisie', 'provider': 'claude', **corps},
-                               format='json')
+        return self.alice.post(self.url, {'instruction': 'retire la saisie', **corps}, format='json')
 
     def test_proposition_rendue_sans_rien_enregistrer(self):
         proposition = _reponse_ia(variables={'ref': ['A1']})
@@ -361,8 +375,9 @@ class AssistantTests(CasRobot):
         self.assertEqual(d['steps'][1]['context'], PARCOURS[1]['context'])
         # Rien n'a été appliqué : c'est la personne qui valide par un PATCH.
         self.assertEqual(Robot.objects.get().steps, PARCOURS)
-        # L'appel part avec l'identité du jeton et le fournisseur demandé.
-        self.assertEqual(self.ia.call_args.args[:2], ('alice@ssolab.local', 'claude'))
+        # Payé par la personne : son jeton brut, jamais un `sub` ni le compte de service.
+        self.assertTrue(self.ia.call_args.kwargs['user_token'].startswith('ey'))
+        self.assertNotIn('on_behalf_of', self.ia.call_args.kwargs)
 
     def test_selecteur_invente_refuse(self):
         self.ia.return_value = _reponse_ia(steps=PARCOURS + [{'action': 'click', 'selector': '#valider-commande'}])
@@ -392,21 +407,25 @@ class AssistantTests(CasRobot):
 
     def test_demande_incomplete_refusee_sans_appeler_l_ia(self):
         self.assertEqual(self._demander(instruction='   ').status_code, 400)
-        self.assertEqual(self._demander(provider='gpt').status_code, 400)
-        self.assertEqual(self._demander(provider='').status_code, 400)
+        self.assertEqual(self._demander(instruction='').status_code, 400)
         self.ia.assert_not_called()
 
-    def test_cle_absente_et_panne_du_fournisseur(self):
-        self.ia.side_effect = ai_client.AINotConfigured('Aucune clé claude enregistrée')
-        self.assertEqual(self._demander().status_code, 409)
-        self.ia.side_effect = ai_client.AIError('Appel claude en échec')
-        self.assertEqual(self._demander().status_code, 502)
+    def test_ancien_parametre_provider_ignore(self):
+        self.ia.return_value = _reponse_ia()
+        self.assertEqual(self._demander(provider='gpt').status_code, 200)
 
-    def test_sans_cle_enregistree_le_vrai_client_repond_409(self):
-        self._patch_ia.stop()
-        r = self._demander()
-        self.assertEqual(r.status_code, 409)
-        self.assertIn('Aucune clé claude', r.json()['detail'])
+    def test_erreurs_de_l_ia_rendues_sous_forme_uniforme(self):
+        for code, statut in (('not_ready', 409), ('budget', 409), ('not_allowed', 403),
+                             ('warming', 503), ('timeout', 504), ('unavailable', 502),
+                             ('bad_response', 502)):
+            with self.subTest(code):
+                self.ia.side_effect = lab_ai.LabAIError(code)
+                r = self._demander()
+                self.assertEqual(r.status_code, statut)
+                attendu = {'code': f'ai_{code}', 'detail': lab_ai._ERRORS[code][1]}
+                if code in ('not_ready', 'budget'):
+                    attendu['manage_url'] = MANAGE_URL
+                self.assertEqual(r.json(), attendu)
 
     def test_elargissement_de_contexte_borne(self):
         """L'IA redemande sans cesse du contexte : le nombre d'appels facturés est borné."""
@@ -415,7 +434,7 @@ class AssistantTests(CasRobot):
         self.assertEqual(r.status_code, 200)
         # L'étape 2 a 3 niveaux de contexte : 2 élargissements possibles, donc 3 appels au plus.
         self.assertEqual(self.ia.call_count, views.MAX_CONTEXT_ROUNDS + 1)
-        messages = [c.args[3] for c in self.ia.call_args_list]
+        messages = [c.args[1] for c in self.ia.call_args_list]
         self.assertIn('<a id=\\"entrer\\">', messages[0])
         self.assertNotIn('<nav>', messages[0])
         self.assertIn('<nav>', messages[1])
@@ -447,16 +466,17 @@ class AssistantTests(CasRobot):
     def test_le_dernier_test_est_transmis_a_l_ia(self):
         self.ia.return_value = _reponse_ia()
         self._demander()
-        self.assertIn('aucune exécution conservée', self.ia.call_args.args[3])
+        self.assertIn('aucune exécution conservée', self.ia.call_args.args[1])
         run = RobotRun.objects.create(robot_id=self.pk, owner_email='alice@ssolab.local')
         self.alice.post(f'/api/robots/{self.pk}/runs/{run.id}/result/', {
             'status': 'failed', 'log': [{'index': 2, 'label': 'Cliquer', 'state': 'failed'}]}, format='json')
         self._demander()
-        self.assertIn('Étape 2 en échec : Cliquer', self.ia.call_args.args[3])
+        self.assertIn('Étape 2 en échec : Cliquer', self.ia.call_args.args[1])
 
 
 class PiloteIATests(CasRobot):
-    """Étape « tâche IA » : Django décide de l'action, le moteur l'exécute."""
+    """Étape « tâche IA » : Django décide de l'action (IA du lab, au nom du lanceur),
+    le moteur l'exécute. Le client `lab_ai` s'exécute réellement sur un faux réseau."""
 
     URL = '/api/internal/ai-step/'
     PAGE = {'title': 'Boutique', 'url': 'https://exemple.test/', 'text': 'Prix : 12 €',
@@ -467,18 +487,15 @@ class PiloteIATests(CasRobot):
         super().setUp()
         self.robot = creer_robot(self.alice)
         self.run = RobotRun.objects.create(robot_id=self.robot['id'], owner_email='alice@ssolab.local',
-                                           ai_provider='claude')
-        AIProviderConfig.objects.create(owner_email='alice@ssolab.local', provider='claude', api_key='k-alice')
-        self.recus = []
-        self.reponse = {'tool': 'click', 'args': {'index': 1}, 'reasoning': ' je valide '}
+                                           owner_sub='sub-alice')
+        self.repondre({'tool': 'click', 'args': {'index': 1}, 'reasoning': ' je valide '})
 
-        def appel(api_key, model, system, message, schema, history):
-            self.recus.append(message)
-            return self.reponse if isinstance(self.reponse, str) else json.dumps(self.reponse)
+    def repondre(self, objet, **kw):
+        self.net = reseau_ia(self, modal=[modal_json(objet, **kw)])
 
-        p = mock.patch.dict(ai_client._CALLERS, {'claude': appel})
-        p.start()
-        self.addCleanup(p.stop)
+    def recus(self):
+        """Messages utilisateur effectivement envoyés au modèle."""
+        return [kw['json']['messages'][-1]['content'] for _, _, kw in self.net.vers('modal')]
 
     def _etape(self, **corps):
         return moteur().post(self.URL, {'run_id': self.run.id, 'objective': 'trouver le prix',
@@ -489,160 +506,130 @@ class PiloteIATests(CasRobot):
                         history=[{'summary': 'clic sur Rechercher', 'outcome': 'ok'}])
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json(), {'tool': 'click', 'args': {'index': 1}, 'reasoning': 'je valide'})
-        message = self.recus[0]
+        message = self.recus()[0]
         for attendu in ('trouver le prix', 'un prix affiché', '[1] OK', 'Prix : 12 €', 'clic sur Rechercher → ok'):
             self.assertIn(attendu, message)
+        # Sortie structurée demandée au format OpenAI standard, schéma de l'action compris.
+        envoi = self.net.vers('modal')[0][2]['json']
+        self.assertEqual(envoi['response_format']['type'], 'json_schema')
+        self.assertEqual(envoi['response_format']['json_schema']['schema'], ai_pilot.ACTION_SCHEMA)
+        self.assertNotIn('model', envoi)
 
     def test_seuls_les_arguments_attendus_atteignent_le_moteur(self):
-        self.reponse = {'tool': 'navigate', 'args': {'url': 'https://exemple.test/p', 'index': 99,
-                                                     'selector': 'body', 'script': 'x'}, 'reasoning': ''}
+        self.repondre({'tool': 'navigate', 'args': {'url': 'https://exemple.test/p', 'index': 99,
+                                                    'selector': 'body', 'script': 'x'}, 'reasoning': ''})
         self.assertEqual(self._etape().json()['args'], {'url': 'https://exemple.test/p'})
 
     def test_actions_inexecutables_refusees(self):
         cas = {
-            'index hors liste': {'tool': 'click', 'args': {'index': 2}},
-            'index négatif': {'tool': 'click', 'args': {'index': -1}},
-            'index texte': {'tool': 'fill', 'args': {'index': '1', 'value': 'x'}},
-            'argument manquant': {'tool': 'fill', 'args': {'index': 0}},
-            'outil inconnu': {'tool': 'evaluate', 'args': {'script': 'x'}},
-            'args absents': {'tool': 'finish'},
+            'index hors liste': {'tool': 'click', 'args': {'index': 2}, 'reasoning': ''},
+            'index négatif': {'tool': 'click', 'args': {'index': -1}, 'reasoning': ''},
+            'index texte': {'tool': 'fill', 'args': {'index': '1', 'value': 'x'}, 'reasoning': ''},
+            'argument manquant': {'tool': 'fill', 'args': {'index': 0}, 'reasoning': ''},
+            'outil inconnu': {'tool': 'evaluate', 'args': {'script': 'x'}, 'reasoning': ''},
+            'args absents': {'tool': 'finish', 'reasoning': ''},
             'pas un objet': ['click'],
         }
         for nom, reponse in cas.items():
             with self.subTest(nom):
-                self.reponse = reponse
-                self.assertEqual(self._etape().status_code, 502)
+                self.repondre(reponse)
+                r = self._etape()
+                self.assertEqual(r.status_code, 502)
+                self.assertEqual(r.json()['code'], 'ai_bad_response')
 
-    def test_execution_terminee_ne_pilote_plus(self):
-        RobotRun.objects.filter(pk=self.run.pk).update(status='success')
+    def test_execution_terminee_ne_pilote_plus_et_n_appelle_pas_l_ia(self):
+        """Garde de la PR #2 : avant tout appel (ni oauth-hub, ni Modal, ni Keycloak)."""
+        for statut in ('success', 'failed', 'error', 'stopped'):
+            with self.subTest(statut):
+                RobotRun.objects.filter(pk=self.run.pk).update(status=statut)
+                r = self._etape()
+                self.assertEqual(r.status_code, 409)
+                self.assertEqual(r.json(), {'detail': 'Cette exécution est terminée.'})
+        self.assertEqual(self.net.appels, [])
+
+    def test_run_sans_sub_memorise(self):
+        """Run lancé avant la migration 0009 : aucun compte à faire payer."""
+        RobotRun.objects.filter(pk=self.run.pk).update(owner_sub='')
         r = self._etape()
         self.assertEqual(r.status_code, 409)
-        self.assertEqual(self.recus, [])
+        self.assertEqual(r.json(), {'code': 'ai_not_ready', 'detail': lab_ai._ERRORS['not_ready'][1],
+                                    'manage_url': MANAGE_URL})
+        self.assertEqual(self.net.appels, [])
 
     def test_page_sans_element_aucun_index_acceptable(self):
-        self.reponse = {'tool': 'click', 'args': {'index': 0}}
+        self.repondre({'tool': 'click', 'args': {'index': 0}, 'reasoning': ''})
         self.assertEqual(self._etape(page={'title': 'vide'}).status_code, 502)
-        self.reponse = {'tool': 'fail', 'args': {'reason': 'page vide'}}
+        self.repondre({'tool': 'fail', 'args': {'reason': 'page vide'}, 'reasoning': ''})
         self.assertEqual(self._etape(page={'title': 'vide'}).status_code, 200)
 
     def test_demande_incomplete(self):
         self.assertEqual(self._etape(objective='  ').status_code, 400)
         self.assertEqual(self._etape(page='<html>').status_code, 400)
         self.assertEqual(self._etape(run_id=999999).status_code, 404)
-        self.assertEqual(self.recus, [])
+        self.assertEqual(self.net.appels, [])
 
     def test_run_id_mal_forme_refuse_proprement(self):
         """Corrigé le 2026-10-11 : un run_id non numérique donnait une erreur 500."""
         for run_id in ('abc', '', None, -1, 1.5, True, [self.run.id], {'id': self.run.id}):
             with self.subTest(run_id=run_id):
                 self.assertEqual(self._etape(run_id=run_id).status_code, 400)
-        self.assertEqual(self.recus, [])
+        self.assertEqual(self.net.appels, [])
         self.assertEqual(self._etape(run_id=str(self.run.id)).status_code, 200)
 
-    def test_execution_sans_fournisseur_ou_sans_cle(self):
-        RobotRun.objects.update(ai_provider='')
-        self.assertEqual(self._etape().status_code, 409)
-        RobotRun.objects.update(ai_provider='mistral')      # Alice n'a pas de clé Mistral
-        r = self._etape()
-        self.assertEqual(r.status_code, 409)
-        self.assertIn('Aucune clé mistral', r.json()['detail'])
-        self.assertEqual(self.recus, [])
-
-    def test_reponse_illisible_du_fournisseur(self):
-        self.reponse = 'Bien sûr ! Voici mon action : cliquer.'
+    def test_reponse_illisible_du_modele(self):
+        self.repondre('Bien sûr ! Voici mon action : cliquer.')
         r = self._etape()
         self.assertEqual(r.status_code, 502)
-        self.assertIn('JSON invalide', r.json()['detail'])
+        self.assertEqual(r.json()['code'], 'ai_bad_response')
 
 
 class ClientIATests(CasRobot):
-    """Politique de nouvelles tentatives et choix du modèle — SDK simulés."""
+    """`ai_client.complete_json` : messages envoyés, JSON relu et contrôlé."""
 
-    def setUp(self):
-        super().setUp()
-        self.cfg = AIProviderConfig.objects.create(owner_email='alice@ssolab.local', provider='claude',
-                                                   api_key='k-alice')
-        p = mock.patch('api.ai_client.time.sleep')
-        self.sommeil = p.start()
-        self.addCleanup(p.stop)
+    SCHEMA = {'type': 'object', 'properties': {'n': {'type': 'integer'},
+                                               'mode': {'type': 'string', 'enum': ['a', 'b']},
+                                               'liste': {'type': 'array'}},
+              'required': ['n']}
 
-    def _avec(self, effets):
-        appels = []
+    def _appel(self, *reponses, **kw):
+        self.net = reseau_ia(self, modal=list(reponses))
+        return ai_client.complete_json('sys', 'msg', self.SCHEMA,
+                                       history=[{'role': 'user', 'content': 'avant'}],
+                                       **({'user_token': 'jeton-alice'} | kw))
 
-        def appel(api_key, model, *a):
-            appels.append(model)
-            effet = effets[len(appels) - 1]
-            if isinstance(effet, Exception):
-                raise effet
-            return effet
+    def test_reponse_conforme(self):
+        self.assertEqual(self._appel(modal_json({'n': 3, 'mode': 'a', 'autre': 1})),
+                         {'n': 3, 'mode': 'a', 'autre': 1})
+        envoi = self.net.vers('modal')[0][2]['json']
+        self.assertEqual([m['role'] for m in envoi['messages']], ['system', 'user', 'user'])
+        self.assertEqual([m['content'] for m in envoi['messages'][1:]], ['avant', 'msg'])
+        self.assertIn('"required": ["n"]', envoi['messages'][0]['content'])
+        self.assertEqual(envoi['response_format'],
+                         {'type': 'json_schema', 'json_schema': {'name': 'reponse', 'schema': self.SCHEMA}})
+        self.assertEqual((envoi['temperature'], envoi['max_tokens']), (0, ai_client.MAX_TOKENS))
 
-        with mock.patch.dict(ai_client._CALLERS, {'claude': appel}):
-            try:
-                return ai_client.complete_json('alice@ssolab.local', 'claude', 's', 'm', {}), appels
-            except Exception as exc:        # noqa: BLE001
-                return exc, appels
+    def test_reponse_non_conforme_ou_tronquee(self):
+        for nom, reponse in (
+            ('pas du JSON', modal_json('pas du json')),
+            ('vide', modal_json('')),
+            ('tableau', modal_json([1, 2])),
+            ('champ obligatoire absent', modal_json({'mode': 'a'})),
+            ('mauvais type', modal_json({'n': '3'})),
+            ('booléen pour un entier', modal_json({'n': True})),
+            ('hors enum', modal_json({'n': 1, 'mode': 'z'})),
+            ('tableau attendu', modal_json({'n': 1, 'liste': 'x'})),
+            ('tronquée', modal_json({'n': 1}, finish='length')),
+            ('contenu absent', Rep(200, {'choices': [{'message': {'content': None}}]})),
+        ):
+            with self.subTest(nom):
+                with self.assertRaises(lab_ai.LabAIError) as ctx:
+                    self._appel(reponse)
+                self.assertEqual((ctx.exception.code, ctx.exception.status), ('bad_response', 502))
 
-    def test_erreur_passagere_retentee_puis_reussie(self):
-        resultat, appels = self._avec([RuntimeError('HTTP 429 rate limit'), RuntimeError('503'), '{"ok": 1}'])
-        self.assertEqual(resultat, {'ok': 1})
-        self.assertEqual(len(appels), 3)
-        self.assertEqual([c.args[0] for c in self.sommeil.call_args_list], ai_client.RETRY_DELAYS)
-
-    def test_abandon_apres_trois_essais(self):
-        resultat, appels = self._avec([RuntimeError('429')] * 5)
-        self.assertIsInstance(resultat, ai_client.AIError)
-        self.assertEqual(len(appels), 3)
-
-    def test_cle_invalide_non_retentee(self):
-        resultat, appels = self._avec([RuntimeError('401 invalid x-api-key'), '{}'])
-        self.assertIsInstance(resultat, ai_client.AIError)
-        self.assertEqual(len(appels), 1)
-        self.sommeil.assert_not_called()
-
-    def test_refus_du_modele_non_retente(self):
-        resultat, appels = self._avec([ai_client.AIError('Le modèle a refusé'), '{}'])
-        self.assertIsInstance(resultat, ai_client.AIError)
-        self.assertEqual(len(appels), 1)
-
-    def test_modele_par_defaut_ou_choisi(self):
-        self.assertEqual(self._avec(['{}'])[1], [ai_client.DEFAULT_MODELS['claude']])
-        AIProviderConfig.objects.update(model_name='  mon-modele ')
-        self.assertEqual(self._avec(['{}'])[1], ['mon-modele'])
-
-    def test_sans_cle_ou_fournisseur_inconnu(self):
-        AIProviderConfig.objects.update(api_key='')
-        self.assertIsInstance(self._avec(['{}'])[0], ai_client.AINotConfigured)
-        with self.assertRaises(ai_client.AIError):
-            ai_client.complete_json('alice@ssolab.local', 'gpt', 's', 'm', {})
-        with self.assertRaises(ai_client.AINotConfigured):
-            ai_client.complete_json('bob@ssolab.local', 'claude', 's', 'm', {})
-
-    def test_claude_reponse_tronquee_ou_refusee(self):
-        """`stop_reason` est lu avant le contenu : jamais de JSON tronqué pris pour une réponse."""
-        import anthropic
-        for raison, bloc in (('refusal', []), ('max_tokens', [mock.Mock(type='text', text='{"steps": [')]),
-                             ('end_turn', [])):
-            with self.subTest(raison):
-                faux = mock.Mock()
-                faux.messages.create.return_value = mock.Mock(stop_reason=raison, content=bloc)
-                with mock.patch.object(anthropic, 'Anthropic', return_value=faux) as fabrique:
-                    with self.assertRaises(ai_client.AIError):
-                        ai_client.complete_json('alice@ssolab.local', 'claude', 's', 'm', {'type': 'object'})
-                fabrique.assert_called_once_with(api_key='k-alice')
-                self.assertEqual(faux.messages.create.call_count, 1)
-
-    def test_claude_reponse_normale(self):
-        import anthropic
-        faux = mock.Mock()
-        faux.messages.create.return_value = mock.Mock(
-            stop_reason='end_turn', content=[mock.Mock(type='thinking'), mock.Mock(type='text', text='{"a": 1}')])
-        with mock.patch.object(anthropic, 'Anthropic', return_value=faux):
-            r = ai_client.complete_json('alice@ssolab.local', 'claude', 'sys', 'msg', {'type': 'object'},
-                                        history=[{'role': 'user', 'content': 'avant'}])
-        self.assertEqual(r, {'a': 1})
-        envoi = faux.messages.create.call_args.kwargs
-        self.assertEqual([m['content'] for m in envoi['messages']], ['avant', 'msg'])
-        self.assertEqual(envoi['system'], 'sys')
+    def test_au_nom_d_un_utilisateur(self):
+        self._appel(modal_json({'n': 1}), user_token=None, on_behalf_of='sub-alice')
+        (_, _, kw), = self.net.vers('hub')
+        self.assertEqual(kw['json'], {'on_behalf_of': 'sub-alice'})
 
 
 class FichiersTelechargesTests(CasRobot):
