@@ -81,9 +81,15 @@ export class RobotsComponent implements OnInit {
         this.formOpen.set(false);
         this.load();
       },
-      error: () => {
+      error: (err) => {
         this.saving.set(false);
-        this.formError.set("Échec de l'enregistrement du robot.");
+        // La raison du refus vient du validateur (URL de départ hors Internet,
+        // nom trop long…) : sans elle, la personne ne sait pas quoi corriger.
+        const e = err?.error ?? {};
+        const raison = e.start_url?.[0] ?? e.name?.[0] ?? e.description?.[0];
+        this.formError.set(typeof raison === 'string'
+          ? `Le robot n'a pas été enregistré : ${raison}`
+          : "Le robot n'a pas été enregistré. Vérifiez les champs, puis réessayez.");
       },
     });
   }
