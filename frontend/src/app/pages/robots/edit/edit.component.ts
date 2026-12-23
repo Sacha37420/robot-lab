@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, HostListener, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
@@ -110,6 +110,20 @@ export class EditComponent implements OnInit {
         .filter((value) => value.length > 0);
     }
     return variables;
+  }
+
+  /** Garde de sortie de la page (`canDeactivate`, app.routes.ts) : un brouillon
+   *  non enregistré serait perdu sans avertissement. */
+  peutQuitter(): boolean {
+    return this.saving() || !this.dirty() || confirm(
+      'Des modifications du parcours ne sont pas enregistrées et seront perdues. Quitter quand même ?',
+    );
+  }
+
+  /** Même avertissement à la fermeture ou au rechargement de l'onglet. */
+  @HostListener('window:beforeunload', ['$event'])
+  avantFermeture(event: BeforeUnloadEvent): void {
+    if (this.dirty()) event.preventDefault();
   }
 
   dirty(): boolean {

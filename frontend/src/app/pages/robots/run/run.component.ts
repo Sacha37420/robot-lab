@@ -44,7 +44,7 @@ export class RunComponent implements OnInit, OnDestroy {
   private api = inject(ApiService);
   private route = inject(ActivatedRoute);
 
-  private robotId = Number(this.route.snapshot.paramMap.get('id'));
+  protected robotId = Number(this.route.snapshot.paramMap.get('id'));
   private ws: WebSocket | null = null;
   private runId = 0;
 
