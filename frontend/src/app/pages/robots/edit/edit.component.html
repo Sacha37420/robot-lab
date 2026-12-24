@@ -253,6 +253,7 @@
       <!-- ── Panneau de droite : conversation avec l'assistant ────────── -->
       <app-assistant-chat
         [robotId]="robotId"
+        [draftModified]="dirty()"
         (apply)="onAssistantProposal($event)"
       />
     </div>
