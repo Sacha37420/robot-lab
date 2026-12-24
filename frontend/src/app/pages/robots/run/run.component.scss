@@ -27,6 +27,22 @@
   margin-top: var(--space-4);
 }
 
+.warnings {
+  border-left: 3px solid var(--warning);
+  background: var(--warning-tint);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3) var(--space-4);
+  margin: var(--space-3) 0;
+  font-size: var(--text-sm);
+
+  ul { margin: var(--space-2) 0; padding-left: var(--space-5); }
+}
+
+/* Rupture Foyer : sous 900 px, une seule colonne (vue live, puis journal). */
+@media (max-width: 899px) {
+  .run-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
 .viewport {
   background: var(--card);
   border: 1px solid var(--border);

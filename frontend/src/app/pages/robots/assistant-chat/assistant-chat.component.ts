@@ -31,6 +31,10 @@ export class AssistantChatComponent {
 
   @Input({ required: true }) robotId!: number;
 
+  /** Le brouillon de l'éditeur a des modifications non enregistrées : charger une
+   *  proposition les écraserait, la personne le confirme d'abord. */
+  @Input() draftModified = false;
+
   /** Proposition acceptée : chargée dans l'éditeur, pas enregistrée. C'est
    *  toujours le bouton « Enregistrer » de l'éditeur qui écrit en base. */
   @Output() apply = new EventEmitter<AssistantProposal>();
@@ -81,6 +85,9 @@ export class AssistantChatComponent {
 
   applyProposal(message: ChatMessage): void {
     if (!message.proposal || message.applied) return;
+    if (this.draftModified && !confirm(
+      'Le brouillon de l\'éditeur contient des modifications non enregistrées : la proposition les remplacera. Charger quand même ?',
+    )) return;
     this.apply.emit(message.proposal);
     this.messages.update((list) =>
       list.map((m) => (m === message ? { ...m, applied: true } : m)),
