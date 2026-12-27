@@ -30,6 +30,19 @@
         </p>
       }
 
+      @if (robot()?.warnings?.length) {
+        <!-- Mêmes avertissements que l'éditeur : une boucle sans valeur échouerait au rejeu. -->
+        <div class="warnings">
+          <strong>⚠ En l'état, ce parcours ne ferait pas ce que vous attendez</strong>
+          <ul>
+            @for (warning of robot()!.warnings; track warning) {
+              <li>{{ warning }}</li>
+            }
+          </ul>
+          <a [routerLink]="['/robots', robotId, 'modifier']">Corriger dans l'éditeur</a>
+        </div>
+      }
+
       <button type="button" class="btn-primary" (click)="start()">Lancer le robot</button>
     </section>
   }

@@ -151,8 +151,9 @@ app-assistant-chat {
 .step-tools { flex: none; display: flex; gap: 2px; }
 
 .icon-btn {
-  width: 28px;
-  height: 28px;
+  /* Cible tactile Foyer : 44 × 44 px au moins. */
+  width: 44px;
+  height: 44px;
   border: none;
   border-radius: var(--radius-sm);
   background: none;

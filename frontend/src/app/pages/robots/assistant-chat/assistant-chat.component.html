@@ -67,6 +67,7 @@
   <div class="chat-compose">
     <textarea
       rows="3"
+      aria-label="Demande à l'assistant (Ctrl + Entrée pour envoyer)"
       [(ngModel)]="instruction"
       (keydown.control.enter)="send()"
       placeholder="ex. transforme la date en variable pour boucler sur plusieurs dates"

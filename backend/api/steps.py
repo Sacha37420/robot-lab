@@ -173,6 +173,29 @@ class StepError(ValueError):
     """Étape refusée — message destiné à être renvoyé tel quel à l'utilisateur."""
 
 
+_TYPE_ATTENDU = {
+    'string': 'un texte',
+    'multiline': 'un texte',
+    'boolean': 'vrai ou faux (true/false)',
+    'number': 'un nombre',
+    'string-list': 'une liste de textes',
+}
+
+
+def _a_le_type(value, attendu) -> bool:
+    """Type d'un champ selon FIELD_TYPES. `position` a son propre contrôle, plus
+    bas (objet x/y/w/h) : il n'est pas vérifié ici."""
+    if attendu in ('string', 'multiline'):
+        return isinstance(value, str)
+    if attendu == 'boolean':
+        return isinstance(value, bool)
+    if attendu == 'number':
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if attendu == 'string-list':
+        return isinstance(value, list) and all(isinstance(v, str) for v in value)
+    return True
+
+
 def validate_steps(steps):
     """Valide une liste d'étapes. Lève StepError au premier problème.
 
@@ -206,6 +229,19 @@ def validate_steps(steps):
             raise StepError(
                 f"Étape {index} ({action}) : champ(s) obligatoire(s) manquant(s) : "
                 f"{', '.join(sorted(missing))}."
+            )
+
+        # Chaque champ a le type annoncé à l'éditeur (FIELD_TYPES) et au modèle
+        # (prompts.RESPONSE_SCHEMA) : une URL `null`, des `values` en simple
+        # chaîne (parcourue lettre à lettre au rejeu) ou un objectif numérique
+        # cassaient l'exécution au lieu d'être refusés ici. Le message ne
+        # reprend pas la valeur (ce peut être une saisie de formulaire).
+        for name, value in step.items():
+            attendu = FIELD_TYPES.get(name)
+            if attendu is None or _a_le_type(value, attendu):
+                continue
+            raise StepError(
+                f'Étape {index} ({action}) : {name} doit être {_TYPE_ATTENDU[attendu]}.'
             )
 
         # `position` finit passé à Playwright : sa forme est vérifiée ici, sinon

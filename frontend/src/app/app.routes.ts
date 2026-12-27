@@ -9,7 +9,10 @@ export const routes: Routes = [
   { path: '',                       component: HomeComponent, pathMatch: 'full' },
   { path: 'robots',                 component: RobotsComponent },
   { path: 'robots/:id/enregistrer', component: RecordComponent },
-  { path: 'robots/:id/modifier',    component: EditComponent },
+  // Le brouillon de l'éditeur n'existe que dans la page : en sortir sans
+  // l'enregistrer le perd (et « Lancer un test » jouerait l'ancienne version).
+  { path: 'robots/:id/modifier',    component: EditComponent,
+    canDeactivate: [(page: EditComponent) => page.peutQuitter()] },
   // Ancienne adresse de la page assistant, devenue l'éditeur : les liens
   // déjà en circulation (favoris) doivent continuer de fonctionner.
   { path: 'robots/:id/assistant',   redirectTo: 'robots/:id/modifier' },

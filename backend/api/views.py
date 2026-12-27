@@ -38,6 +38,20 @@ class RobotViewSet(viewsets.ModelViewSet):
         serializer.save(owner_email=self.request.user.email)
 
 
+def _annuler_tickets_en_attente(robot):
+    """Un nouveau ticket annule ceux qui n'ont pas encore servi (le moteur ne tient
+    qu'une session). Une exécution dont le ticket n'a jamais servi n'a jamais
+    démarré : elle est retirée avec lui. Sinon elle restait « en cours » pour
+    toujours — sans résultat possible, et toujours éligible au pilote IA
+    (`AIStepView` n'accepte qu'un run `running`)."""
+    en_attente = EngineTicket.objects.filter(robot=robot, consumed_at__isnull=True)
+    RobotRun.objects.filter(
+        robot=robot, status='running',
+        pk__in=en_attente.filter(run__isnull=False).values('run_id'),
+    ).delete()
+    en_attente.delete()
+
+
 def _start_url_refusee(robot):
     """Un robot enregistré avant le filtre du Lot 2 peut porter une URL de départ
     désormais refusée : on ne la modifie pas, on refuse d'ouvrir une session."""
@@ -63,9 +77,7 @@ class RecordingTicketView(APIView):
             return refus
 
         # Purge légère : un ticket non consommé et périmé n'a plus d'utilité.
-        EngineTicket.objects.filter(
-            robot=robot, consumed_at__isnull=True,
-        ).delete()
+        _annuler_tickets_en_attente(robot)
 
         ticket = EngineTicket.objects.create(robot=robot, owner_email=request.user.email)
         return Response({'ticket': ticket.token}, status=201)
@@ -107,7 +119,7 @@ class RunTicketView(APIView):
                 # Même corps que l'erreur levée : état (construction, échec…) compris.
                 return ai_error_response(lab_ai.LabAIError(etat['code'], etat.get('state')))
 
-        EngineTicket.objects.filter(robot=robot, consumed_at__isnull=True).delete()
+        _annuler_tickets_en_attente(robot)
 
         run = RobotRun.objects.create(
             robot=robot, owner_email=request.user.email, owner_sub=request.user.sub,

@@ -145,9 +145,16 @@ def validate_action(action, element_count):
             f"Outil « {tool} » : argument(s) manquant(s) : {', '.join(sorted(missing))}."
         )
 
+    # `complete_json` ne contrôle que le premier niveau de la réponse : les
+    # arguments partent tels quels à Playwright (`page.fill(…, value)`), qui
+    # échoue sur autre chose qu'un texte. `True` n'est pas un index.
+    for name in TOOLS[tool] - {'index'}:
+        if not isinstance(args[name], str):
+            raise PilotError(f"Outil « {tool} » : l'argument {name} doit être un texte.")
+
     if 'index' in TOOLS[tool]:
         index = args.get('index')
-        if not isinstance(index, int) or not (0 <= index < element_count):
+        if isinstance(index, bool) or not isinstance(index, int) or not (0 <= index < element_count):
             raise PilotError(
                 f"L'IA a désigné l'élément {index}, hors de la liste "
                 f"(0 à {element_count - 1})."

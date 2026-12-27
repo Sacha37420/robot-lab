@@ -44,6 +44,13 @@
     </ul>
   }
 
+  @if ((status() === 'live' || status() === 'stopping') && existingSteps() > 0) {
+    <p class="replace-warning">
+      Ce robot a déjà un parcours de {{ existingSteps() }} étape(s). En terminant, cet
+      enregistrement le remplacera entièrement (boucles, tâches IA et retouches comprises).
+    </p>
+  }
+
   @if (status() === 'live' || status() === 'stopping') {
     <div class="record-layout">
       <div
@@ -72,7 +79,7 @@
         <ol class="steps-list">
           @for (step of steps(); track $index) {
             <li>
-              <strong>{{ step.action }}</strong>
+              <strong>{{ actionLabel(step.action) }}</strong>
               @if (step.masked) {
                 <span class="masked">🔒 valeur non enregistrée</span>
               } @else if (step.value !== undefined) {
@@ -93,7 +100,7 @@
         </ol>
 
         <button type="button" class="btn-primary" [disabled]="status() === 'stopping'" (click)="stop()">
-          {{ status() === 'stopping' ? 'Enregistrement…' : "Enregistrer l'initialisation du robot" }}
+          {{ status() === 'stopping' ? 'Enregistrement…' : 'Terminer et enregistrer le parcours' }}
         </button>
       </aside>
     </div>

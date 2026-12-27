@@ -103,14 +103,17 @@
                 <div class="step-tools">
                   <button
                     type="button" class="icon-btn" title="Monter"
+                    [attr.aria-label]="'Monter l\'étape ' + ($index + 1)"
                     [disabled]="$index === 0" (click)="move($index, -1)"
                   >↑</button>
                   <button
                     type="button" class="icon-btn" title="Descendre"
+                    [attr.aria-label]="'Descendre l\'étape ' + ($index + 1)"
                     [disabled]="$index === steps.length - 1" (click)="move($index, 1)"
                   >↓</button>
                   <button
                     type="button" class="icon-btn icon-danger" title="Supprimer"
+                    [attr.aria-label]="'Supprimer l\'étape ' + ($index + 1)"
                     (click)="remove($index)"
                   >✕</button>
                 </div>
@@ -250,6 +253,7 @@
       <!-- ── Panneau de droite : conversation avec l'assistant ────────── -->
       <app-assistant-chat
         [robotId]="robotId"
+        [draftModified]="dirty()"
         (apply)="onAssistantProposal($event)"
       />
     </div>

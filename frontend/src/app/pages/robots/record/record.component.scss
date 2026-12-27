@@ -94,11 +94,26 @@
   color: var(--text-mute);
 }
 
+.replace-warning {
+  border-left: 3px solid var(--warning);
+  background: var(--warning-tint);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3) var(--space-4);
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-sm);
+}
+
 .record-layout {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
   gap: var(--space-5);
   align-items: start;
+}
+
+/* Rupture Foyer : sous 900 px, la vue live puis les étapes, l'une sous l'autre
+   (sinon la colonne des étapes, au moins 260 px, écrase la vue sur un téléphone). */
+@media (max-width: 899px) {
+  .record-layout { grid-template-columns: minmax(0, 1fr); }
 }
 
 .viewport {

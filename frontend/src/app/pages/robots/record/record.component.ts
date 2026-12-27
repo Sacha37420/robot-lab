@@ -1,7 +1,7 @@
 import { Component, ElementRef, OnDestroy, OnInit, ViewChild, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { ApiService, RobotStep } from '../../../core/api.service';
+import { ApiService, RobotStep, StepActionSchema } from '../../../core/api.service';
 
 type EngineMessage =
   | { type: 'ready'; startUrl: string }
@@ -44,8 +44,23 @@ export class RecordComponent implements OnInit, OnDestroy {
   steps = signal<RobotStep[]>([]);
   dialog = signal<PendingDialog | null>(null);
   notes = signal<string[]>([]);
+  /** Étapes du parcours déjà enregistré : l'arrêt de cet enregistrement les remplace. */
+  existingSteps = signal(0);
+  private actionLabels = signal<Record<string, string>>({});
 
   ngOnInit(): void {
+    // Informatif : sans ces deux lectures, la page fonctionne comme avant
+    // (pas d'avertissement de remplacement, codes d'action bruts).
+    this.api.getRobot(this.robotId).subscribe({
+      next: (robot) => this.existingSteps.set(robot.steps?.length ?? 0),
+      error: () => {},
+    });
+    this.api.getStepSchema().subscribe({
+      next: ({ actions }) => this.actionLabels.set(
+        Object.fromEntries(actions.map((a: StepActionSchema) => [a.action, a.label])),
+      ),
+      error: () => {},
+    });
     this.api.getRecordingTicket(this.robotId).subscribe({
       next: ({ ticket }) => this.connect(ticket),
       error: () => {
@@ -85,6 +100,16 @@ export class RecordComponent implements OnInit, OnDestroy {
         this.steps.update(steps => [...steps, msg.step]);
         break;
       case 'final':
+        // Le nouvel enregistrement remplace tout le parcours, boucles, tâches IA
+        // et retouches de l'éditeur comprises : on le fait confirmer.
+        if (this.existingSteps() > 0 && !confirm(
+          `Remplacer le parcours actuel (${this.existingSteps()} étape(s)) par les `
+          + `${msg.steps.length} étape(s) de cet enregistrement ?`,
+        )) {
+          this.status.set('error');
+          this.errorMessage.set("Enregistrement non appliqué : le parcours existant est conservé.");
+          break;
+        }
         this.status.set('stopping');
         this.api.updateRobotSteps(this.robotId, msg.steps).subscribe({
           next: () => this.router.navigate(['/robots']),
@@ -122,6 +147,10 @@ export class RecordComponent implements OnInit, OnDestroy {
       value: pending.kind === 'prompt' ? pending.value : '',
     }));
     this.dialog.set(null);
+  }
+
+  actionLabel(action: string): string {
+    return this.actionLabels()[action] ?? action;
   }
 
   stop(): void {
