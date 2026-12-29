@@ -55,6 +55,15 @@ class TicketsTests(CasRobot):
         self.assertEqual(self._verifier(t).status_code, 200)
         self.assertEqual(self._verifier(t).status_code, 410)
 
+    def test_usage_unique_meme_lu_deux_fois_valide(self):
+        # Rapport de sécurité du 2026-12-30 : deux vérifications simultanées lisaient
+        # toutes deux le ticket encore valide ; la consommation est désormais atomique.
+        t = self.alice.post(f'/api/robots/{self.pk}/recording-ticket/').json()['ticket']
+        with mock.patch.object(EngineTicket, 'is_valid', return_value=True):
+            self.assertEqual(self._verifier(t).status_code, 200)
+            self.assertEqual(self._verifier(t).status_code, 410)
+        self.assertIsNotNone(EngineTicket.objects.get(token=t).consumed_at)
+
     def test_expiration(self):
         t = self.alice.post(f'/api/robots/{self.pk}/recording-ticket/').json()['ticket']
         EngineTicket.objects.update(created_at=timezone.now() - timedelta(seconds=TICKET_TTL_SECONDS + 1))
