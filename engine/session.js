@@ -104,7 +104,7 @@ async function setup(ws, ticket, steps, egress) {
   await page.goto(ticket.start_url, { waitUntil: 'domcontentloaded' });
   send(ws, { type: 'ready', startUrl: ticket.start_url, mode: ticket.mode });
 
-  return { browser, cdp, page, ticket, pendingDownloads };
+  return { browser, cdp, page, pendingDownloads };
 }
 
 /** Écrit les téléchargements du robot dans le dossier du run, et signale chaque
@@ -413,7 +413,7 @@ export async function runSession(ws, ticket) {
     browser = setupResult.browser;
     cdp = setupResult.cdp;
     pendingDownloads = setupResult.pendingDownloads;
-    const { page, ticket } = setupResult;
+    const { page } = setupResult;
 
     ws.on('message', (raw) => {
       let msg;
