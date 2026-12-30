@@ -308,6 +308,7 @@ export class EditComponent implements OnInit {
         : `Remplir ${step.selector} avec ${step.variable ? `la variable « ${step.variable} »` : `« ${step.value} »`}`;
       case 'select':     return `Choisir ${step.variable ? `la variable « ${step.variable} »` : `« ${step.value} »`} dans ${step.selector}`;
       case 'press':      return `Appuyer sur ${step.key} dans ${step.selector}`;
+      case 'extract':    return `Récupérer « ${step.save_as} » (${step.attribute}) sur ${step.selector}`;
       case 'scroll':     return `Faire défiler jusqu'à ${step.y ?? 0} px`;
       case 'dialog':     return `Boîte « ${step.message ?? ''} » : ${step.accept ? 'Accepter' : 'Refuser'}`;
       case 'ai_task':    return `Tâche IA : ${step.objective}`

@@ -1,5 +1,6 @@
 import hmac
 import json
+import re
 
 from django.conf import settings
 from django.http import HttpResponse
@@ -183,7 +184,9 @@ class RecordingTicketView(APIView):
         # Purge légère : un ticket non consommé et périmé n'a plus d'utilité.
         _annuler_tickets_en_attente(robot, request.user.email)
 
-        ticket = EngineTicket.objects.create(robot=robot, owner_email=request.user.email)
+        ticket = EngineTicket.objects.create(
+            robot=robot, owner_email=request.user.email, owner_sub=request.user.sub,
+        )
         return Response({'ticket': ticket.token}, status=201)
 
 
@@ -343,6 +346,8 @@ class VerifyTicketView(APIView):
             'start_url': ticket.robot.start_url,
             'mode': ticket.mode,
             'run_id': ticket.run_id,
+            # Désigne l'enregistrement dans les demandes à l'IA (`AIStepView`).
+            'record_id': ticket.pk if ticket.mode == 'record' else None,
             # Le parcours n'est envoyé que pour une exécution : une session
             # d'enregistrement n'a aucune raison de le connaître.
             'steps': ticket.robot.steps if ticket.mode == 'run' else [],
@@ -354,7 +359,8 @@ class VerifyTicketView(APIView):
 class AIStepView(APIView):
     """
     POST /api/internal/ai-step/ — appelé par `engine/` pendant une étape
-    « tâche IA » : reçoit l'état de la page, renvoie l'action suivante.
+    « tâche IA », ou d'une demande faite pendant un enregistrement : reçoit l'état de
+    la page, renvoie l'action suivante.
 
     Authentifié par secret partagé (X-Engine-Key), comme verify-ticket. C'est
     Django qui appelle l'IA du lab, au nom du **propriétaire du run**
@@ -366,7 +372,11 @@ class AIStepView(APIView):
     migration 0009 n'a pas de `sub` : réponse `ai_not_ready` (409), la même que
     pour une IA non activée — relancer le robot suffit.
 
-    Body : {run_id, objective, expected_result, page, history}
+    Pendant un enregistrement, `record_id` (ticket consommé depuis moins de
+    `RECORDING_AI_SECONDS`) remplace `run_id` : mêmes contrôles, payé par la personne
+    qui enregistre, avec deux outils de plus (`ai_pilot.RECORD_TOOLS`).
+
+    Body : {run_id | record_id, objective, expected_result, page, history, earlier?}
     Erreurs de l'IA : `LabAIError.as_dict()` (I3 v7) — `{"code": "ai_<code>", "detail",
     "manage_url"?, "manage_label"?, "state"?}`, relayé tel quel par `engine/`.
     """
@@ -378,16 +388,23 @@ class AIStepView(APIView):
         if not _engine_key_ok(request):
             return Response({'detail': 'Clé invalide.'}, status=403)
 
-        run_id = request.data.get('run_id')
-        if isinstance(run_id, bool) or not str(run_id).isdigit():
-            return Response({'detail': 'run_id invalide.'}, status=400)
-        run = get_object_or_404(RobotRun, pk=int(run_id))
-        # Une exécution terminée ne pilote plus rien : sans ce contrôle, quiconque
-        # détient la clé du moteur pouvait faire facturer l'IA (aujourd'hui le
-        # compte Modal) de n'importe quel utilisateur en citant un ancien run.
-        if run.status != 'running':
-            return Response({'detail': 'Cette exécution est terminée.'}, status=409)
-        if not run.owner_sub:
+        recording = 'record_id' in request.data
+        champ = 'record_id' if recording else 'run_id'
+        ref = request.data.get(champ)
+        if isinstance(ref, bool) or not re.fullmatch(r'[0-9]{1,18}', str(ref)):
+            return Response({'detail': f'{champ} invalide.'}, status=400)
+        # Une exécution ou un enregistrement terminé ne pilote plus rien : sans ce
+        # contrôle, quiconque détient la clé du moteur pouvait faire facturer l'IA
+        # de n'importe quel utilisateur en citant une ancienne session.
+        if recording:
+            session = get_object_or_404(EngineTicket, pk=int(ref))
+            if not session.recording_open():
+                return Response({'detail': 'Cet enregistrement est terminé.'}, status=409)
+        else:
+            session = get_object_or_404(RobotRun, pk=int(ref))
+            if session.status != 'running':
+                return Response({'detail': 'Cette exécution est terminée.'}, status=409)
+        if not session.owner_sub:
             return ai_error_response(lab_ai.LabAIError('not_ready'))
 
         objective = (request.data.get('objective') or '').strip()
@@ -404,7 +421,9 @@ class AIStepView(APIView):
                 (request.data.get('expected_result') or '').strip(),
                 page,
                 request.data.get('history') or [],
-                on_behalf_of=run.owner_sub,
+                on_behalf_of=session.owner_sub,
+                recording=recording,
+                earlier=request.data.get('earlier') if recording else None,
             )
         except lab_ai.LabAIError as exc:
             return ai_error_response(exc)

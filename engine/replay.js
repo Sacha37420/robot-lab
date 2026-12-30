@@ -108,6 +108,7 @@ export function describe(step) {
       : `Remplir ${step.selector} avec « ${step.value} »`;
     case 'select':  return `Choisir « ${step.value} » dans ${step.selector}`;
     case 'press':   return `Appuyer sur ${step.key} dans ${step.selector}`;
+    case 'extract': return `Récupérer « ${step.save_as} »`;
     case 'scroll':  return `Faire défiler jusqu'à ${Math.round(step.y || 0)} px`;
     case 'dialog':  return `Boîte « ${step.message || '' } » : ${step.accept ? 'Accepter' : 'Refuser'}`;
     case 'ai_task': return `Tâche IA : ${step.objective}`;
@@ -183,6 +184,32 @@ async function readValue(locator) {
     if (el.isContentEditable) return el.innerText;
     return 'value' in el ? String(el.value) : '';
   });
+}
+
+const EMPTY_DATA_TIMEOUT_MS = 5000;
+const MAX_DATA_CHARS = 5000;
+
+/** Lit la donnée d'une étape `extract`. Adresses absolues, telles que le navigateur les
+ *  résout. Rend '' si l'élément existe mais reste vide (contenu chargé après coup : on
+ *  patiente un peu) ; lève si l'élément n'apparaît pas. */
+export async function readData(page, step, { timeout = STEP_TIMEOUT_MS } = {}) {
+  const locator = page.locator(step.selector).first();
+  await locator.waitFor({ state: 'attached', timeout });
+  const deadline = Date.now() + Math.min(timeout, EMPTY_DATA_TIMEOUT_MS);
+  for (;;) {
+    const value = await locator.evaluate((el, attribute) => {
+      if (el instanceof HTMLInputElement && el.type === 'password') return '';
+      const raw = {
+        text: () => el.innerText ?? el.textContent,
+        href: () => el.href || el.closest('a[href]')?.href,
+        src: () => el.src || el.currentSrc,
+        value: () => el.value,
+      }[attribute]?.();
+      return typeof raw === 'string' ? raw.trim() : '';
+    }, step.attribute, { timeout });
+    if (value || Date.now() >= deadline) return value.slice(0, MAX_DATA_CHARS);
+    await page.waitForTimeout(250);
+  }
 }
 
 /** Exécute une étape. Lève une erreur explicite, destinée à être affichée.

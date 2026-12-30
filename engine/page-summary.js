@@ -18,10 +18,17 @@ export function selectorFor(index) {
   return `[${IDX_ATTR}="${index}"]`;
 }
 
-/** Annote la page et renvoie {title, url, elements, text}. */
-export async function summarize(page) {
+// Résumé « lisible » (demande à l'IA pendant un enregistrement) : en plus des éléments
+// interactifs, ceux dont on peut récupérer une donnée.
+const MAX_INTERACTIVE_READABLE = 80;
+const MAX_READABLE = 80;
+const MAX_ADDRESS = 300;
+
+/** Annote la page et renvoie {title, url, elements, text}. `readable` : adresses des
+ *  liens, images, titres et textes courts en plus. */
+export async function summarize(page, { readable = false } = {}) {
   return page.evaluate(
-    ({ idxAttr, maxElements, maxText }) => {
+    ({ idxAttr, maxElements, maxText, readable, maxReadable, maxAddress }) => {
       const SELECTOR = [
         'a[href]', 'button', 'input', 'select', 'textarea',
         '[role="button"]', '[role="link"]', '[role="checkbox"]',
@@ -54,6 +61,9 @@ export async function summarize(page) {
 
         const text = (el.innerText || '').trim();
         if (text) return text;
+        // Lien ou bouton fait d'une seule image : son texte de remplacement.
+        const image = el.querySelector('img[alt]:not([alt=""])');
+        if (image) return image.getAttribute('alt').trim();
         return (el.getAttribute('placeholder') || el.getAttribute('title')
                 || el.getAttribute('name') || '').trim();
       };
@@ -106,7 +116,34 @@ export async function summarize(page) {
         if (el.tagName.toLowerCase() === 'select') {
           entry.options = Array.from(el.options).slice(0, 20).map(o => o.value);
         }
+        if (readable && typeof el.href === 'string' && el.href.length <= maxAddress) {
+          entry.href = el.href;
+          if (el.target === '_blank') entry.new_tab = true;
+        }
         elements.push(entry);
+      }
+
+      if (readable) {
+        const limit = elements.length + maxReadable;
+        for (const el of document.querySelectorAll(
+          'img, h1, h2, h3, h4, p, td, th, dt, dd, li, time, span, strong, b, div')) {
+          if (elements.length >= limit) break;
+          if (!visible(el)) continue;
+          const entry = { index: elements.length };
+          if (el.tagName === 'IMG') {
+            const src = el.src || el.currentSrc;
+            Object.assign(entry, { role: 'image', label: (el.alt || el.title || '').slice(0, 120) });
+            if (src && src.length <= maxAddress) entry.src = src;
+          } else {
+            // Un texte à lui, court, et pas déjà listé par un élément qui le contient.
+            const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
+            const label = (el.innerText || '').trim();
+            if (!own || !label || label.length > 200 || el.closest(`[${idxAttr}]`)) continue;
+            Object.assign(entry, { role: /^H\d$/.test(el.tagName) ? 'titre' : 'texte', label: label.slice(0, 120) });
+          }
+          el.setAttribute(idxAttr, String(entry.index));
+          elements.push(entry);
+        }
       }
 
       return {
@@ -116,6 +153,9 @@ export async function summarize(page) {
         text: (document.body?.innerText || '').trim().slice(0, maxText),
       };
     },
-    { idxAttr: IDX_ATTR, maxElements: MAX_ELEMENTS, maxText: MAX_TEXT },
+    {
+      idxAttr: IDX_ATTR, maxElements: readable ? MAX_INTERACTIVE_READABLE : MAX_ELEMENTS,
+      maxText: MAX_TEXT, readable, maxReadable: MAX_READABLE, maxAddress: MAX_ADDRESS,
+    },
   );
 }

@@ -143,6 +143,19 @@ leur donner la création de robots.
 - [ ] `cloisonnement.spec.ts` rejoué par le moteur après déploiement
 **Vérifié le :** 
 
+## Lot 11 — Demander à l'IA pendant l'enregistrement   ·   statut : livré
+**Objectif :** dire à l'IA ce que le robot doit faire sur la page ; ses gestes entrent au parcours et sont rejoués sans elle. IA au choix : Modal, Mistral ou Albert.
+**Tâches :**
+- [x] Panneau « Demander à l'IA » de l'enregistrement, interruption, données récupérées à l'exécution
+- [x] `engine/record-pilot.js`, résumé de page lisible (images, textes, adresses), étape `extract`
+- [x] `record_id` dans `/api/internal/ai-step/`, payé par la personne qui enregistre ; migration `0011`
+- [x] Sélecteurs capturés vérifiés (ils retrouvent bien l'élément) ; le clic que le navigateur simule quand on valide un formulaire par Entrée n'est plus enregistré en double
+**Tests à passer avant de clore le lot :**
+- [x] `test_ia_enregistrement.py` ; `engine/test/record.integration.test.js` (vrai Chromium)
+- [x] Banc navigateur : clé déposée dans oauth-hub, choix de Mistral, demandes à l'IA, rejeu (Mistral et Keycloak simulés)
+- [ ] Ⓟ Demande réelle à Mistral, Albert ou Modal sur un vrai site : qualité des gestes choisis non éprouvée
+**Vérifié le :** 2026-12-30 — non déployé ; **oauth-hub (Lot 8) à déployer avant**, il refuserait sinon `alternatives`. 217 tests backend OK.
+
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant
 que l'ancienne tournait, `scripts/app-test.sh` : 107 tests OK, puis `up -d --no-build` ; ports

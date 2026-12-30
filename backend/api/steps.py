@@ -25,7 +25,10 @@ NAME_PATTERN = re.compile(r'^[a-zA-Z0-9_]+$')
 # Étapes qui ciblent un élément précis : seules celles-là portent un `context`
 # (HTML capturé autour de l'élément à l'enregistrement — cf. `CONTEXT_LEVELS`
 # plus bas). Un `goto`/`scroll`/`dialog` n'a pas d'élément à situer.
-CONTEXT_ACTIONS = {'click', 'fill', 'select', 'press'}
+CONTEXT_ACTIONS = {'click', 'fill', 'select', 'press', 'extract'}
+
+# Ce qu'une étape `extract` sait lire sur un élément (`engine/replay.js::readData`).
+EXTRACT_ATTRIBUTES = ('text', 'href', 'src', 'value')
 
 # Nombre max de niveaux de contexte HTML par étape, et taille max d'un niveau.
 # Purement défensif : `engine/capture-script.js` capture déjà dans ces bornes,
@@ -45,6 +48,10 @@ STEP_SCHEMA = {
     'fill':       {'selector', 'value', 'variable', 'masked', 'context'},
     'select':     {'selector', 'value', 'variable', 'context'},
     'press':      {'selector', 'key', 'context'},
+    # Récupère une donnée de la page (texte, adresse d'un lien ou d'une image, valeur
+    # d'un champ) : montrée à la personne qui lance le robot, et relisible plus loin
+    # par un `ai_task` via `{{save_as}}`.
+    'extract':    {'selector', 'attribute', 'save_as', 'context'},
     # Position de défilement de la page — nécessaire aux pages qui chargent leur
     # contenu au fur et à mesure (liste infinie).
     'scroll':     {'x', 'y'},
@@ -68,6 +75,7 @@ REQUIRED_FIELDS = {
     'fill':       {'selector'},
     'select':     {'selector'},
     'press':      {'selector', 'key'},
+    'extract':    {'selector', 'attribute', 'save_as'},
     'scroll':     set(),
     'dialog':     {'accept'},
     'ai_task':    {'objective'},
@@ -99,6 +107,7 @@ FIELD_TYPES = {
     'values':          'string-list',
     'position':        'position',
     'save_as':         'string',
+    'attribute':       'string',
 }
 
 FIELD_LABELS = {
@@ -119,6 +128,7 @@ FIELD_LABELS = {
     'values':          'Valeurs à parcourir',
     'position':        "Point d'impact du clic",
     'save_as':         'Mémoriser le résultat sous ce nom (réutilisable via {{nom}} plus loin)',
+    'attribute':       "Donnée lue : text (texte), href (adresse du lien), src (adresse de l'image), value (valeur du champ)",
 }
 
 ACTION_LABELS = {
@@ -127,6 +137,7 @@ ACTION_LABELS = {
     'fill':       'Remplir un champ',
     'select':     'Choisir dans une liste',
     'press':      'Appuyer sur une touche',
+    'extract':    'Récupérer une donnée',
     'scroll':     'Faire défiler la page',
     'dialog':     'Répondre à une boîte de dialogue',
     'ai_task':    "Confier une portion à l'IA",
@@ -306,13 +317,19 @@ def validate_steps(steps):
         # `save_as` finit dans un `{{nom}}` relu par une étape plus loin : mêmes
         # contraintes de forme que le nom capturé par VARIABLE_PLACEHOLDER,
         # sinon il ne pourrait jamais être référencé.
-        if action == 'ai_task' and 'save_as' in step:
+        if 'save_as' in step:
             save_as = step['save_as']
             if not isinstance(save_as, str) or not NAME_PATTERN.match(save_as):
                 raise StepError(
-                    f'Étape {index} (ai_task) : save_as doit être un nom '
+                    f'Étape {index} ({action}) : save_as doit être un nom '
                     f'(lettres, chiffres, tiret bas), sans espace ni accent.'
                 )
+
+        if action == 'extract' and step['attribute'] not in EXTRACT_ATTRIBUTES:
+            raise StepError(
+                f"Étape {index} (extract) : attribute doit valoir "
+                f"{', '.join(EXTRACT_ATTRIBUTES)}."
+            )
 
         if action == 'loop_start':
             depth += 1
@@ -346,7 +363,7 @@ def loop_issues(steps, variables=None):
     variables = variables or {}
     issues = []
     open_loops = []  # variables des boucles ouvertes à ce point du parcours
-    # Noms mémorisés par un `ai_task.save_as` rencontré PLUS TÔT dans le
+    # Noms mémorisés par un `save_as` (`ai_task`, `extract`) rencontré PLUS TÔT dans le
     # parcours — un `{{nom}}` peut légitimement viser l'un ou l'autre (une
     # variable de boucle ouverte, ou une mémoire déjà écrite), jamais les deux
     # en même temps (cf. contrôle de conflit plus bas).
@@ -389,6 +406,7 @@ def loop_issues(steps, variables=None):
                         f"boucle ouverte ni mémoire d'étape précédente ne fournit cette valeur."
                     )
 
+        if action in ('ai_task', 'extract'):
             save_as = step.get('save_as')
             if save_as:
                 if save_as in open_loops:

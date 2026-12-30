@@ -74,6 +74,54 @@
         }
       </div>
 
+      <div class="side">
+      <section class="ai-panel" aria-labelledby="ai-title">
+        <h3 id="ai-title">Demander à l'IA</h3>
+        <app-ai-status-banner />
+        <p class="hint">
+          Dites ce que le robot doit faire sur la page : l'IA le fait sous vos yeux et ses gestes
+          s'ajoutent au parcours. Le robot les rejouera ensuite tels quels, sans IA.
+        </p>
+
+        @if (aiRequests().length) {
+          <ol #aiThread class="ai-thread" aria-live="polite">
+            @for (r of aiRequests(); track $index) {
+              <li>
+                <p class="ai-ask">{{ r.text }}</p>
+                @if (r.lines.length) {
+                  <ul>
+                    @for (line of r.lines; track $index) {
+                      <li>{{ line.label }}
+                        @if (line.reasoning) { <span class="ai-why">{{ line.reasoning }}</span> }
+                      </li>
+                    }
+                  </ul>
+                }
+                @if (r.state === 'running') {
+                  <p class="hint">L'IA travaille… La page ne répond pas à vos clics pendant ce temps.</p>
+                } @else if (r.error) {
+                  <app-ai-error [error]="r.error" />
+                } @else {
+                  <p [class.ai-failed]="r.state === 'failed'">{{ r.note }}</p>
+                }
+              </li>
+            }
+          </ol>
+        }
+
+        <form class="ai-form" (ngSubmit)="askAi()">
+          <textarea name="ai" rows="2" maxlength="1000" aria-label="Votre demande à l'IA"
+                    placeholder="Va sur la page d'accueil, récupère le lien du logo…"
+                    [ngModel]="aiText()" (ngModelChange)="aiText.set($event)"
+                    (keydown.enter)="$event.preventDefault(); askAi()"></textarea>
+          @if (aiBusy()) {
+            <button type="button" class="btn-secondary" (click)="cancelAi()">Interrompre</button>
+          } @else {
+            <button type="submit" class="btn-primary" [disabled]="!aiText().trim() || status() !== 'live'">Envoyer</button>
+          }
+        </form>
+      </section>
+
       <aside class="steps-panel">
         <h3>Étapes capturées ({{ steps().length }})</h3>
         <ol class="steps-list">
@@ -86,6 +134,8 @@
                 <span>{{ step.value }}</span>
               } @else if (step.url) {
                 <span>{{ step.url }}</span>
+              } @else if (step.save_as) {
+                <span>{{ step.save_as }}</span>
               } @else if (step.text) {
                 <span>{{ step.text }}</span>
               }
@@ -103,6 +153,7 @@
           {{ status() === 'stopping' ? 'Enregistrement…' : 'Terminer et enregistrer le parcours' }}
         </button>
       </aside>
+      </div>
     </div>
   }
 </main>

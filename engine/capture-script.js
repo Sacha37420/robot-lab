@@ -1,20 +1,29 @@
 // Exécuté DANS la page (via page.addInitScript) — pas de fermeture sur le
 // contexte Node, uniquement des API navigateur standard.
 export function captureInit() {
+  /** Un sélecteur n'est gardé que s'il retrouve bien CET élément en premier (c'est le
+   *  premier que le rejeu prend) : deux liens au même `aria-label`, un `id` répété ou un
+   *  chemin trop court désigneraient silencieusement un autre élément. */
   function computeSelector(el) {
-    if (el.id) return '#' + CSS.escape(el.id);
+    const finds = (selector) => {
+      try { return document.querySelector(selector) === el; } catch { return false; }
+    };
+    const tag = el.tagName.toLowerCase();
     const testId = el.getAttribute('data-testid');
-    if (testId) return `[data-testid="${CSS.escape(testId)}"]`;
-    if (el.name) return `${el.tagName.toLowerCase()}[name="${CSS.escape(el.name)}"]`;
     const ariaLabel = el.getAttribute('aria-label');
-    if (ariaLabel) return `[aria-label="${CSS.escape(ariaLabel)}"]`;
+    const direct = [
+      el.id && '#' + CSS.escape(el.id),
+      testId && `[data-testid="${CSS.escape(testId)}"]`,
+      el.name && `${tag}[name="${CSS.escape(el.name)}"]`,
+      ariaLabel && `[aria-label="${CSS.escape(ariaLabel)}"]`,
+    ].find((selector) => selector && finds(selector));
+    if (direct) return direct;
 
-    // Repli : chemin tag(+nth-of-type) sur quelques ancêtres — une heuristique
-    // suffisante pour ce lot, réparable plus tard par l'assistant IA si le
-    // sélecteur casse (même esprit que la revalidation côté restauration).
+    // Repli : chemin tag(+nth-of-type), quatre niveaux au moins, prolongé vers la
+    // racine tant qu'il désigne un autre élément.
     const parts = [];
     let node = el;
-    for (let i = 0; i < 4 && node && node.nodeType === 1 && node !== document.body; i++) {
+    while (node && node.nodeType === 1) {
       let part = node.tagName.toLowerCase();
       const parent = node.parentElement;
       if (parent) {
@@ -22,6 +31,7 @@ export function captureInit() {
         if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(node) + 1})`;
       }
       parts.unshift(part);
+      if ((parts.length >= 4 || parent === document.body) && finds(parts.join(' > '))) break;
       node = parent;
     }
     return parts.join(' > ');
@@ -61,7 +71,7 @@ export function captureInit() {
         node.removeAttribute('value');
       }
       for (const attr of [...node.attributes]) {
-        if (attr.name.startsWith('on')) node.removeAttribute(attr.name);
+        if (attr.name.startsWith('on') || attr.name === 'data-robotlab-idx') node.removeAttribute(attr.name);
       }
     });
     return clone.outerHTML;
@@ -106,11 +116,18 @@ export function captureInit() {
   // abandonnait le reste en silence : un onglet, un accordéon ou un sélecteur
   // maison en <div> n'était jamais capturé, et le rejeu échouait plus loin sur un
   // élément resté caché — sans que rien n'indique l'étape manquante.
+  let enterHeld = false;
+  document.addEventListener('keyup', () => { enterHeld = false; }, true);
   document.addEventListener('click', (event) => {
     const node = event.target;
     if (!(node instanceof Element)) return;
     // Un clic dans le vide (fond de page) ne décrit aucune intention reproductible.
     if (node === document.body || node === document.documentElement) return;
+
+    // Entrée dans un champ valide le formulaire : le navigateur simule alors un clic sur
+    // son bouton. L'appui est déjà enregistré ; rejouer ce clic en plus viserait la page
+    // suivante.
+    if (event.detail === 0 && enterHeld) return;
 
     const target = node.closest(CONTROL) || node;
     const rect = target.getBoundingClientRect();
@@ -197,6 +214,18 @@ export function captureInit() {
     if (event.key !== 'Enter') return;
     const el = event.target;
     if (!(el instanceof HTMLInputElement) || el.type === 'password') return;
+    enterHeld = true;
     send({ action: 'press', selector: computeSelector(el), key: 'Enter', context: captureContext(el) });
   }, true);
+
+  // Pour les gestes de l'IA (record-pilot.js) : mêmes sélecteurs, même contexte.
+  Object.defineProperty(window, '__robotLabCapture__', {
+    value: {
+      describe: (el) => ({
+        selector: computeSelector(el), text: textOf(el), context: captureContext(el),
+        password: el instanceof HTMLInputElement && el.type === 'password',
+      }),
+      report: reportFieldValue,
+    },
+  });
 }

@@ -2,9 +2,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { runAiTask } from './ai-pilot.js';
+import { runAiRequest } from './record-pilot.js';
 import { captureInit } from './capture-script.js';
 import { chromiumLaunchOptions, installRouteGuard, startEgressProxy } from './egress-proxy.js';
-import { describe, expand, runStep, substitutePlaceholders } from './replay.js';
+import { describe, expand, readData, runStep, substitutePlaceholders } from './replay.js';
 import { createGuard } from './url-guard.js';
 
 const DOWNLOAD_ROOT = process.env.ROBOT_DOWNLOAD_ROOT || '/downloads';
@@ -33,7 +34,7 @@ function send(ws, payload) {
 /** Lancement du navigateur + vue live. Borné dans le temps : un ticket vérifié
  * mais un backend/site de départ qui traîne ne doit jamais laisser `busy`
  * bloqué indéfiniment côté server.js. */
-async function setup(ws, ticket, steps, egress) {
+async function setup(ws, ticket, steps, egress, live, guard) {
   const isRun = ticket.mode === 'run';
   let pendingDownloads = null;
 
@@ -42,7 +43,6 @@ async function setup(ws, ticket, steps, egress) {
   //    workers compris) et qui se connecte à l'adresse vérifiée ;
   //  - context.route, qui fait échouer net (ERR_BLOCKED_BY_CLIENT) une
   //    navigation refusée au lieu d'afficher la page 403 du proxy.
-  const guard = createGuard();
   const signalled = new Set();
   const onBlocked = (url, reason) => {
     let key = url;
@@ -70,8 +70,8 @@ async function setup(ws, ticket, steps, egress) {
   // que l'utilisateur réponde, au rejeu pour rejouer sa réponse.
   attachDialogs(context, page, ws, {
     isRun,
-    steps,
     answers: isRun ? dialogAnswers(ticket.steps) : null,
+    live,
   });
 
   if (isRun) {
@@ -81,16 +81,17 @@ async function setup(ws, ticket, steps, egress) {
     // il n'y a pas d'utilisateur qui agit, et réenregistrer ce que le robot fait
     // lui-même ne servirait qu'à polluer le parcours.
     await page.exposeFunction('__robotLabRecord__', (step) => {
-      steps.push(step);
-      send(ws, { type: 'step', step });
+      // Pendant un geste de l'IA, le défilement vient de Playwright qui amène l'élément
+      // dans la vue : le rejeu le refera seul.
+      if (live.ai && step.action === 'scroll') return;
+      live.push(step);
     });
     await page.addInitScript(captureInit);
 
     page.on('framenavigated', (frame) => {
-      if (frame !== page.mainFrame()) return;
-      const step = { action: 'goto', url: frame.url() };
-      steps.push(step);
-      send(ws, { type: 'step', step });
+      // `chrome-error:` : page d'erreur du navigateur, impossible à rouvrir au rejeu.
+      if (frame !== page.mainFrame() || frame.url().startsWith('chrome-error:')) return;
+      live.push({ action: 'goto', url: frame.url() });
     });
   }
 
@@ -164,7 +165,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * réponse. Rien n'est accepté d'office — une confirmation peut porter sur une
  * suppression.
  */
-function attachDialogs(context, page, ws, { isRun, steps, answers }) {
+function attachDialogs(context, page, ws, { isRun, answers, live }) {
   const handler = async (dialog) => {
     const kind = dialog.type();
     const message = dialog.message();
@@ -201,12 +202,16 @@ function attachDialogs(context, page, ws, { isRun, steps, answers }) {
 
     // ── Enregistrement : on demande à l'utilisateur ──────────────────────────
     send(ws, { type: 'dialog', kind, message, defaultValue: dialog.defaultValue() || '' });
+    let closed;
+    live.dialog = new Promise((resolve) => { closed = resolve; });
     const answer = await waitForDialogAnswer(ws, DIALOG_TIMEOUT_MS);
+    const done = () => { live.dialog = null; closed(); };
 
     if (answer === null) {
       // Sans réponse, la page reste bloquée et la session retiendrait le mutex
       // de engine/ : on refuse et on l'annonce clairement.
       await dialog.dismiss().catch(() => {});
+      done();
       send(ws, {
         type: 'error',
         message: `Aucune réponse à la boîte de dialogue après `
@@ -220,8 +225,8 @@ function attachDialogs(context, page, ws, { isRun, steps, answers }) {
 
     const step = { action: 'dialog', kind, message, accept: !!answer.accept };
     if (kind === 'prompt' && answer.accept) step.value = answer.value || '';
-    steps.push(step);
-    send(ws, { type: 'step', step });
+    live.push(step);
+    done();
   };
 
   page.on('dialog', handler);
@@ -366,6 +371,11 @@ async function replay(ws, page, ticket, pendingDownloads) {
         }
         send(ws, { type: 'ai_done', note: outcome.note });
         if (step.save_as) memory[step.save_as] = outcome.note;
+      } else if (step.action === 'extract') {
+        const value = await readData(page, step);
+        memory[step.save_as] = value;
+        send(ws, { type: 'result', name: step.save_as, value });
+        if (!value) send(ws, { type: 'note', index: i + 1, note: 'aucune valeur trouvée sur cet élément' });
       } else {
         // runStep renvoie une note quand il a dû s'écarter du chemin nominal
         // (saisie frappe par frappe, liste masquée forcée…) : on la remonte
@@ -398,8 +408,39 @@ async function replay(ws, page, ticket, pendingDownloads) {
   send(ws, { type: 'finished', total: plan.length });
 }
 
-/** Une session = un ticket = un navigateur. Ferme tout proprement dans tous les cas. */
-export async function runSession(ws, ticket) {
+const MAX_AI_REQUEST_CHARS = 1000;
+const MAX_EARLIER_REQUESTS = 5;
+
+/** Demande de la personne à l'IA pendant l'enregistrement. Une à la fois. */
+async function askAi(ws, page, ticket, live, steps, raw) {
+  const text = typeof raw === 'string' ? raw.trim().slice(0, MAX_AI_REQUEST_CHARS) : '';
+  if (!text || live.ai) return;
+  live.ai = new AbortController();
+  send(ws, { type: 'ai_status', state: 'running' });
+  let outcome;
+  try {
+    outcome = await runAiRequest(page, text, {
+      recordId: ticket.record_id,
+      maxIterations: ticket.max_ai_iterations,
+      earlier: live.earlier,
+      live, steps, push: live.push,
+      signal: live.ai.signal,
+    });
+  } catch (err) {
+    outcome = { state: 'failed', note: String(err.message || err).split('\n')[0] };
+  } finally {
+    live.ai = null;
+  }
+  live.earlier = [...live.earlier, { text, note: outcome.note }].slice(-MAX_EARLIER_REQUESTS);
+  send(ws, {
+    type: 'ai_status', state: outcome.state, note: outcome.note,
+    ...(outcome.aiError ? { ai_error: outcome.aiError } : {}),
+  });
+}
+
+/** Une session = un ticket = un navigateur. Ferme tout proprement dans tous les cas.
+ *  `guard` : filtre de sortie, remplaçable par les tests seulement. */
+export async function runSession(ws, ticket, { guard = createGuard() } = {}) {
   let browser = null;
   let cdp = null;
   let pendingDownloads = null;
@@ -407,18 +448,31 @@ export async function runSession(ws, ticket) {
   // Rempli par setup() au fil de l'eau : si l'initialisation dépasse son délai,
   // le proxy et le navigateur déjà lancés sont quand même fermés.
   const egress = { proxy: null, browser: null };
+  // Partagé entre la capture, les boîtes de dialogue et les demandes à l'IA.
+  const live = {
+    ai: null,        // AbortController de la demande en cours
+    dialog: null,    // promesse tenue quand la boîte de dialogue ouverte est fermée
+    earlier: [],     // demandes précédentes
+    ask: null,
+    report: (payload) => send(ws, payload),
+    push: (step, at = steps.length) => {
+      steps.splice(at, 0, step);
+      send(ws, { type: 'step', step });
+    },
+  };
 
   try {
-    const setupResult = await withTimeout(setup(ws, ticket, steps, egress), 20000, 'Initialisation de la session');
+    const setupResult = await withTimeout(setup(ws, ticket, steps, egress, live, guard), 20000, 'Initialisation de la session');
     browser = setupResult.browser;
     cdp = setupResult.cdp;
     pendingDownloads = setupResult.pendingDownloads;
     const { page } = setupResult;
+    live.ask = (text) => askAi(ws, page, ticket, live, steps, text);
 
     ws.on('message', (raw) => {
       let msg;
       try { msg = JSON.parse(raw.toString()); } catch { return; }
-      handleClientMessage(page, ws, msg, steps, ticket.mode).catch((err) => {
+      handleClientMessage(page, ws, msg, steps, ticket.mode, live).catch((err) => {
         send(ws, { type: 'error', message: String(err.message || err) });
       });
     });
@@ -441,6 +495,7 @@ export async function runSession(ws, ticket) {
   } catch (err) {
     send(ws, { type: 'error', message: String(err.message || err) });
   } finally {
+    live.ai?.abort();
     // Un arrêt manuel ou un échec peut survenir pendant l'écriture d'un
     // fichier : fermer le navigateur là tronquerait le téléchargement sans que
     // rien ne le signale. On laisse les écritures déjà démarrées se terminer
@@ -458,12 +513,14 @@ export async function runSession(ws, ticket) {
 }
 
 // Messages qui pilotent la page : enregistrement seulement.
-const PILOTING = new Set(['mouse', 'wheel', 'key', 'type']);
+const PILOTING = new Set(['mouse', 'wheel', 'key', 'type', 'ai_request']);
 
 /** Exportée pour les tests. Pendant une exécution, la vue live se regarde : la personne
  *  qui lance un robot partagé n'a le droit que de le rejouer, pas de naviguer librement. */
-export async function handleClientMessage(page, ws, msg, steps, mode) {
+export async function handleClientMessage(page, ws, msg, steps, mode, live = {}) {
   if (mode !== 'record' && PILOTING.has(msg.type)) return;
+  // L'IA agit : un clic au même moment se mêlerait à ses gestes. On l'interrompt d'abord.
+  if (live.ai && PILOTING.has(msg.type)) return;
   switch (msg.type) {
     case 'mouse':
       if (msg.action === 'move') await page.mouse.move(msg.x, msg.y);
@@ -484,7 +541,14 @@ export async function handleClientMessage(page, ws, msg, steps, mode) {
       // Réveille le handler de attachDialogs, qui attend cette réponse.
       ws.emit('robotlab:dialog', { accept: !!msg.accept, value: msg.value || '' });
       return;
+    case 'ai_request':
+      await live.ask?.(msg.text);
+      return;
+    case 'ai_cancel':
+      live.ai?.abort();
+      return;
     case 'stop':
+      live.ai?.abort();
       send(ws, { type: 'final', steps });
       ws.emit('robotlab:stop');
       return;
