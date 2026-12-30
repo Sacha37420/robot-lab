@@ -179,7 +179,7 @@
                       @default {
                         <label class="field">
                           <span>{{ field.label }}{{ field.required ? ' *' : '' }}</span>
-                          @if (field.name === 'variable' && loopVariables().length > 0) {
+                          @if (field.name === 'variable' && step.action !== 'loop_start' && loopVariables().length > 0) {
                             <select
                               [value]="text(step, field.name)"
                               (change)="setText(step, field, $any($event.target).value)"
