@@ -1,6 +1,7 @@
 import { Component, OnDestroy, OnInit, effect, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { ApiService, Robot, RunLogLine } from '../../../core/api.service';
+import { ApiService, FileOrigin, PendingFile, Robot, RunLogLine } from '../../../core/api.service';
+import { RunFilesComponent } from '../../../shared/run-files/run-files.component';
 import { AiErrorComponent } from '../../../shared/lab-ai/ai-error.component';
 import { AiRuntimeStore } from '../../../shared/ai-runtime/ai-runtime.store';
 import { AiStateComponent } from '../../../shared/ai-runtime/ai-state.component';
@@ -16,10 +17,12 @@ type EngineMessage =
   // L'IA tarde à répondre (elle démarre peut-être), puis a répondu.
   | { type: 'ai_wait' }
   | { type: 'ai_ready' }
-  | { type: 'note'; index: number; note: string }
+  | { type: 'note'; index?: number; note: string }
   // Étape « Récupérer une donnée ».
   | { type: 'result'; name: string; value: string }
-  | { type: 'download'; name: string; size: number }
+  | { type: 'download'; name: string; size: number; origin: FileOrigin }
+  // Un fichier manqué n'arrête pas le robot.
+  | { type: 'file_error'; name?: string; message: string }
   // `ai_error` : corps `ai_*` de Django relayé tel quel par engine/ (I3 v7).
   | { type: 'failed'; index: number; label: string; message: string; ai_error?: unknown }
   | { type: 'finished'; total: number }
@@ -34,16 +37,10 @@ interface LogLine {
   reasoning?: string;
 }
 
-interface DownloadedFile {
-  name: string;
-  size: number;
-  state: 'fetching' | 'saved' | 'error';
-}
-
 @Component({
   selector: 'app-run',
   standalone: true,
-  imports: [RouterLink, AiStateComponent, AiErrorComponent],
+  imports: [RouterLink, AiStateComponent, AiErrorComponent, RunFilesComponent],
   providers: [AiRuntimeStore],
   templateUrl: './run.component.html',
   styleUrl: './run.component.scss',
@@ -54,7 +51,7 @@ export class RunComponent implements OnInit, OnDestroy {
 
   protected robotId = Number(this.route.snapshot.paramMap.get('id'));
   private ws: WebSocket | null = null;
-  private runId = 0;
+  protected runId = 0;
 
   robot = signal<Robot | null>(null);
   needsAi = signal(false);
@@ -63,12 +60,12 @@ export class RunComponent implements OnInit, OnDestroy {
    *  corps `ai_*` affiché par `<app-ai-error>` — phrase et lien viennent du backend. */
   aiError = signal<unknown>(null);
 
-  status = signal<'loading' | 'ready' | 'waiting-ai' | 'connecting' | 'running' | 'finished' | 'failed'>('loading');
+  status = signal<'loading' | 'ready' | 'waiting-ai' | 'connecting' | 'running' | 'stopping' | 'finished' | 'stopped' | 'failed'>('loading');
   message = signal<string | null>(null);
   frameSrc = signal<string | null>(null);
   progress = signal<{ index: number; total: number } | null>(null);
   log = signal<LogLine[]>([]);
-  files = signal<DownloadedFile[]>([]);
+  files = signal<PendingFile[]>([]);
   results = signal<{ name: string; value: string }[]>([]);
   copied = signal(false);
 
@@ -155,6 +152,7 @@ export class RunComponent implements OnInit, OnDestroy {
       }
     };
     ws.onclose = () => {
+      if (this.status() === 'stopping') this.status.set('stopped');
       if (this.status() === 'connecting' || this.status() === 'running') {
         this.status.set('failed');
         this.message.set(this.message() ?? 'La session a été interrompue.');
@@ -210,7 +208,7 @@ export class RunComponent implements OnInit, OnDestroy {
       // sous l'étape concernée plutôt que de laisser croire à un run parfait.
       case 'note':
         this.log.update(lines => [...lines, {
-          label: `Étape ${msg.index} — ${msg.note}`, state: 'done', ai: true,
+          label: msg.index ? `Étape ${msg.index} — ${msg.note}` : msg.note, state: 'done', ai: true,
         }]);
         break;
 
@@ -223,7 +221,14 @@ export class RunComponent implements OnInit, OnDestroy {
         break;
 
       case 'download':
-        this.saveFile(msg.name, msg.size);
+        this.files.update(f => [...f, { name: msg.name, size: msg.size, origin: msg.origin }]);
+        break;
+
+      case 'file_error':
+        this.log.update(lines => [...lines, {
+          label: `Fichier ${msg.name ? `« ${msg.name} » ` : ''}non récupéré : ${msg.message}`,
+          state: 'failed', ai: true,
+        }]);
         break;
 
       case 'failed':
@@ -285,44 +290,16 @@ export class RunComponent implements OnInit, OnDestroy {
     );
   }
 
-  /** Récupère le fichier et déclenche l'enregistrement côté navigateur.
-   *  Le serveur le supprime au passage — il n'en reste aucune copie. */
-  private saveFile(name: string, size: number): void {
-    this.files.update(f => [...f, { name, size, state: 'fetching' }]);
-
-    this.api.fetchDownload(this.runId, name).subscribe({
-      next: (blob) => {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = name;
-        link.click();
-        URL.revokeObjectURL(url);
-        this.patchFile(name, 'saved');
-      },
-      error: () => this.patchFile(name, 'error'),
-    });
-  }
-
-  private patchFile(name: string, state: DownloadedFile['state']): void {
-    this.files.update(f => f.map(item => (item.name === name ? { ...item, state } : item)));
-  }
-
   copyResults(): void {
     navigator.clipboard?.writeText(this.results().map(r => `${r.name}\t${r.value}`).join('\n'))
       .then(() => this.copied.set(true), () => {});
   }
 
+  /** La connexion reste ouverte : le moteur termine les fichiers commencés, puis la ferme. */
   stop(): void {
     this.ws?.send(JSON.stringify({ type: 'stop' }));
-    this.ws?.close();
-    this.status.set('finished');
+    this.status.set('stopping');
+    this.closeRunning();
     this.reportResult('stopped');
-  }
-
-  formatSize(bytes: number): string {
-    if (bytes < 1024) return `${bytes} o`;
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} Ko`;
-    return `${(bytes / 1024 / 1024).toFixed(1)} Mo`;
   }
 }

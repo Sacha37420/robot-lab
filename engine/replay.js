@@ -212,6 +212,24 @@ export async function readData(page, step, { timeout = STEP_TIMEOUT_MS } = {}) {
   }
 }
 
+/** Ouvre une adresse. Celle d'un fichier ne change pas la page et fait échouer `goto` : le
+ *  téléchargement (gardé par session.js) vaut alors réussite. */
+async function gotoOrDownload(page, url, options) {
+  let downloaded = false;
+  const onDownload = () => { downloaded = true; };
+  page.on('download', onDownload);
+  try {
+    await page.goto(url, { waitUntil: 'domcontentloaded', ...options });
+  } catch (err) {
+    if (!/ERR_ABORTED|Download is starting/.test(String(err.message))) throw err;
+    if (!downloaded) await page.waitForTimeout(500);
+    if (!downloaded) throw err;
+    return 'cette adresse est un fichier : il est téléchargé';
+  } finally {
+    page.off('download', onDownload);
+  }
+}
+
 /** Exécute une étape. Lève une erreur explicite, destinée à être affichée.
  *  Peut renvoyer une note (string) à afficher dans le journal quand le rejeu a
  *  dû s'écarter du chemin nominal — ne jamais le faire en silence. */
@@ -221,8 +239,7 @@ export async function runStep(page, step) {
   switch (step.action) {
     case 'goto':
       assertNavigable(step.url);
-      await page.goto(step.url, { waitUntil: 'domcontentloaded', ...options });
-      return;
+      return gotoOrDownload(page, step.url, options);
 
     case 'scroll':
       await page.evaluate(
@@ -249,7 +266,14 @@ export async function runStep(page, step) {
         locator.evaluate((el) => el.tagName).catch(() => ''),
       ]);
       const position = scaledPosition(step, box, tagName);
-      await locator.click(position ? { ...options, position } : options);
+      try {
+        await locator.click(position ? { ...options, position } : options);
+      } catch (err) {
+        // Clic fait, mais le site n'a pas encore répondu : un export préparé à la demande peut
+        // prendre plus longtemps que ce délai. L'étape suivante a ses propres contrôles.
+        if (!/click action done/.test(String(err.message))) throw err;
+        return `clic fait, le site n'a pas répondu en ${STEP_TIMEOUT_MS / 1000} s`;
+      }
       return;
     }
 

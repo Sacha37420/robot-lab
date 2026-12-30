@@ -1,0 +1,36 @@
+<ul class="files">
+  @for (item of items(); track item.name) {
+    <li>
+      <div class="what">
+        <span class="name">{{ item.name }}</span>
+        <span class="meta">
+          {{ formatSize(item.size) }}
+          @if (origin(item)) { · {{ origin(item) }} }
+          @switch (item.state) {
+            @case ('keeping') { · rangement dans Storage… }
+            @case ('failed')  { · <strong class="bad">pas gardé dans Storage</strong> }
+            @case ('taken')   { · remis à votre navigateur, sans copie dans Storage }
+          }
+        </span>
+        @if (item.error) {
+          <span class="bad" role="alert">{{ item.error }}</span>
+        }
+      </div>
+      @if (item.state === 'kept' || item.state === 'failed') {
+        <div class="actions">
+          @if (item.state === 'failed') {
+            <button type="button" [disabled]="item.busy" (click)="keep(item)">Réessayer</button>
+          }
+          <button type="button" [disabled]="item.busy" [attr.aria-label]="'Télécharger ' + item.name"
+                  (click)="download(item)">Télécharger</button>
+          @if (item.state === 'kept') {
+            <button type="button" class="danger" [disabled]="item.busy"
+                    [attr.aria-label]="'Supprimer ' + item.name" (click)="remove(item)">Supprimer</button>
+          }
+        </div>
+      }
+    </li>
+  } @empty {
+    <li class="empty">Aucun fichier.</li>
+  }
+</ul>

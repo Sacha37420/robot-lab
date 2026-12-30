@@ -8,7 +8,7 @@ WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev
 
-COPY server.js app.js ticket.js session.js url-guard.js egress-proxy.js capture-script.js replay.js ai-pilot.js record-pilot.js page-summary.js ./
+COPY server.js app.js ticket.js session.js url-guard.js egress-proxy.js capture-script.js replay.js ai-pilot.js record-pilot.js page-summary.js run-files.js ./
 
 EXPOSE 4300
 CMD ["node", "server.js"]

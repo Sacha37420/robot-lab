@@ -128,6 +128,36 @@ class RobotRun(models.Model):
         return f'{self.robot_id} — {self.created_at:%Y-%m-%d %H:%M}'
 
 
+class RunFile(models.Model):
+    """Un fichier rapporté par une exécution, gardé dans l'espace `storage` personnel de
+    la personne qui a lancé le robot (`api/results.py`). Les octets n'y sont pas : `path`
+    est leur chemin dans cet espace. Supprimer le robot efface cette ligne, pas le fichier."""
+
+    ORIGIN_CHOICES = [
+        ('site', 'Téléchargé sur le site'),
+        ('ai', "Écrit par l'IA"),
+        ('table', 'Tableau des données récupérées'),
+    ]
+
+    run = models.ForeignKey(RobotRun, on_delete=models.CASCADE, related_name='files')
+    name = models.CharField(max_length=255)
+    path = models.CharField(max_length=1024)
+    size = models.BigIntegerField()
+    # Vide : rangé après coup, sans que le moteur soit là pour dire d'où il vient.
+    origin = models.CharField(max_length=10, choices=ORIGIN_CHOICES, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'robot_run_files'
+        ordering = ['id']
+        constraints = [
+            models.UniqueConstraint(fields=['run', 'name'], name='uniq_file_per_run'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.run_id} : {self.name}'
+
+
 class EngineTicket(models.Model):
     """Ticket à usage unique autorisant une connexion WebSocket sur `engine/`.
 

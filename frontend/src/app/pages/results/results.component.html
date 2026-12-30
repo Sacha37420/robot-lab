@@ -1,0 +1,35 @@
+<main class="page-results">
+  <h2>Résultats</h2>
+  <p class="hint">
+    Les robots que vous avez lancés et les fichiers qu'ils ont rapportés. Ces fichiers sont dans votre
+    espace Storage : vous seul y avez accès.
+  </p>
+
+  @for (run of runs(); track run.id) {
+    <article class="card">
+      <div class="head">
+        <h3>{{ run.robot_name }}</h3>
+        <span class="date">{{ run.created_at | date:'dd/MM/yyyy HH:mm' }}</span>
+      </div>
+      <p class="status" [class.bad]="run.status === 'failed' || run.status === 'error'">{{ status(run) }}</p>
+      @if (run.error_message) {
+        <p class="message">{{ run.error_message }}</p>
+      }
+      <app-run-files [runId]="run.id" [kept]="run.files" [pending]="run.pending" />
+      @if (folder(run); as path) {
+        <p class="hint">Dossier dans Storage : {{ path }}</p>
+      }
+    </article>
+  }
+
+  @if (error()) {
+    <p class="error" role="alert">{{ error() }}</p>
+    <button type="button" class="more" (click)="load()">Réessayer</button>
+  } @else if (loading()) {
+    <p class="empty">Chargement…</p>
+  } @else if (more()) {
+    <button type="button" class="more" (click)="load()">Voir les exécutions plus anciennes</button>
+  } @else if (runs().length === 0) {
+    <p class="empty">Vous n'avez encore lancé aucun robot. <a routerLink="/robots">Voir les robots</a></p>
+  }
+</main>

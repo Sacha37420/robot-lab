@@ -76,6 +76,12 @@
   @if (status() === 'finished') {
     <p class="saved">Exécution terminée.</p>
   }
+  @if (status() === 'stopping') {
+    <p class="status">Arrêt en cours : le robot termine les fichiers commencés…</p>
+  }
+  @if (status() === 'stopped') {
+    <p class="status">Exécution arrêtée.</p>
+  }
 
   @if (status() === 'running' && ai.awaiting()) {
     <section class="panel ai-wait">
@@ -88,7 +94,7 @@
     </section>
   }
 
-  @if (status() === 'running' || status() === 'finished' || (status() === 'failed' && frameSrc())) {
+  @if (['running', 'stopping', 'stopped', 'finished'].includes(status()) || (status() === 'failed' && frameSrc())) {
     <div class="run-layout">
       <div class="viewport">
         @if (frameSrc()) {
@@ -123,26 +129,12 @@
         }
 
         <section class="panel">
-          <h3>Fichiers téléchargés ({{ files().length }})</h3>
+          <h3>Fichiers ({{ files().length }})</h3>
           <p class="hint">
-            Les fichiers sont enregistrés sur votre machine puis supprimés du serveur.
+            Gardés dans votre espace Storage, et retrouvés dans
+            <a routerLink="/resultats">Résultats</a>.
           </p>
-          <ul class="files">
-            @for (file of files(); track file.name) {
-              <li>
-                <span class="file-name">{{ file.name }}</span>
-                <span class="file-size">{{ formatSize(file.size) }}</span>
-                @switch (file.state) {
-                  @case ('fetching') { <span class="tag">récupération…</span> }
-                  @case ('saved')    { <span class="tag tag-ok">enregistré</span> }
-                  @case ('error')    { <span class="tag tag-err">échec</span> }
-                }
-              </li>
-            }
-            @if (files().length === 0) {
-              <li class="empty">Aucun fichier pour l'instant.</li>
-            }
-          </ul>
+          <app-run-files [runId]="runId" [pending]="files()" />
         </section>
 
         <section class="panel">

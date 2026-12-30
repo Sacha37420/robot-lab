@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { runAiTask } from './ai-pilot.js';
@@ -6,6 +5,7 @@ import { runAiRequest } from './record-pilot.js';
 import { captureInit } from './capture-script.js';
 import { chromiumLaunchOptions, installRouteGuard, startEgressProxy } from './egress-proxy.js';
 import { describe, expand, readData, runStep, substitutePlaceholders } from './replay.js';
+import { RunFiles } from './run-files.js';
 import { createGuard } from './url-guard.js';
 
 const DOWNLOAD_ROOT = process.env.ROBOT_DOWNLOAD_ROOT || '/downloads';
@@ -34,9 +34,8 @@ function send(ws, payload) {
 /** Lancement du navigateur + vue live. Borné dans le temps : un ticket vérifié
  * mais un backend/site de départ qui traîne ne doit jamais laisser `busy`
  * bloqué indéfiniment côté server.js. */
-async function setup(ws, ticket, steps, egress, live, guard) {
+async function setup(ws, ticket, steps, egress, live, guard, files) {
   const isRun = ticket.mode === 'run';
-  let pendingDownloads = null;
 
   // Le robot ne joint qu'Internet (Lot 2). Deux couches, même filtre :
   //  - le proxy de sortie, par où passe TOUT le trafic de Chromium (WebSocket,
@@ -75,7 +74,7 @@ async function setup(ws, ticket, steps, egress, live, guard) {
   });
 
   if (isRun) {
-    pendingDownloads = await attachDownloads(context, page, ws, ticket.run_id);
+    attachDownloads(context, page, files);
   } else {
     // Capture des actions : uniquement en enregistrement. Pendant une exécution
     // il n'y a pas d'utilisateur qui agit, et réenregistrer ce que le robot fait
@@ -105,49 +104,21 @@ async function setup(ws, ticket, steps, egress, live, guard) {
   await page.goto(ticket.start_url, { waitUntil: 'domcontentloaded' });
   send(ws, { type: 'ready', startUrl: ticket.start_url, mode: ticket.mode });
 
-  return { browser, cdp, page, pendingDownloads };
+  return { browser, cdp, page };
 }
 
-/** Écrit les téléchargements du robot dans le dossier du run, et signale chaque
- * fichier au client — qui va le récupérer via Django (qui le supprime ensuite).
+/** Enregistre les téléchargements du robot parmi les fichiers de l'exécution.
  *
  * `download` est un évènement de **Page**, pas de BrowserContext (vérifié : un
  * listener posé sur le contexte ne se déclenche jamais). On l'attache donc à
  * chaque page — celle d'origine et toute page ouverte ensuite, un clic pouvant
  * ouvrir un onglet qui déclenche le téléchargement. */
-async function attachDownloads(context, page, ws, runId) {
-  const directory = path.join(DOWNLOAD_ROOT, String(runId));
-  await fs.mkdir(directory, { recursive: true });
-
-  // Écritures en cours. `saveAs` peut durer (fichier volumineux, serveur lent) :
-  // sans ce suivi, `browser.close()` coupait l'écriture en plein milieu et le
-  // fichier était tronqué ou perdu — sans message d'erreur, puisque la session
-  // se terminait normalement.
-  const pending = new Set();
-
+function attachDownloads(context, page, files) {
   const onDownload = (download) => {
-    const task = (async () => {
-      // Le nom vient du site distant : on ne garde que le nom de base, et le
-      // chemin final est recomposé — jamais de concaténation du nom brut.
-      const suggested = path.basename(download.suggestedFilename() || 'fichier');
-      const safe = suggested.replace(/[/\\]/g, '_') || 'fichier';
-      const target = path.join(directory, await uniqueName(directory, safe));
-
-      try {
-        await download.saveAs(target);
-        const { size } = await fs.stat(target);
-        send(ws, { type: 'download', name: path.basename(target), size });
-      } catch (err) {
-        send(ws, { type: 'error', message: `Téléchargement échoué : ${err.message || err}` });
-      }
-    })();
-    pending.add(task);
-    task.finally(() => pending.delete(task));
+    files.save(download.suggestedFilename(), (target) => download.saveAs(target));
   };
-
   page.on('download', onDownload);
   context.on('page', (opened) => opened.on('download', onDownload));
-  return pending;
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -295,26 +266,11 @@ async function settleDownloads(ws, pending, { graceMs, capMs }) {
   }
   if (pending.size > 0) {
     send(ws, {
-      type: 'error',
+      type: 'file_error',
       message: `${pending.size} téléchargement(s) toujours en cours après `
              + `${Math.round(capMs / 1000)} s — fichier(s) possiblement incomplet(s).`,
     });
   }
-}
-
-/** Évite qu'un second fichier du même nom écrase le premier. */
-async function uniqueName(directory, name) {
-  const ext = path.extname(name);
-  const base = path.basename(name, ext);
-  for (let i = 0; i < 100; i++) {
-    const candidate = i === 0 ? name : `${base} (${i})${ext}`;
-    try {
-      await fs.access(path.join(directory, candidate));
-    } catch {
-      return candidate;   // n'existe pas encore
-    }
-  }
-  return `${base}-${Date.now()}${ext}`;
 }
 
 /** Résout les `{{nom}}` d'un `ai_task` avec la mémoire accumulée jusqu'ici.
@@ -332,7 +288,7 @@ function resolveMemoryPlaceholders(step, memory) {
 }
 
 /** Rejoue le parcours enregistré, en signalant chaque étape au client. */
-async function replay(ws, page, ticket, pendingDownloads, signal) {
+async function replay(ws, page, ticket, files, signal) {
   let plan;
   try {
     plan = expand(ticket.steps || [], ticket.variables || {});
@@ -353,6 +309,8 @@ async function replay(ws, page, ticket, pendingDownloads, signal) {
   const model = {};   // dernière réponse de l'IA, d'une tâche à l'autre
 
   for (let i = 0; i < plan.length; i++) {
+    // Arrêté : ne plus rien faire sur la page pendant que les fichiers commencés s'écrivent.
+    if (signal.aborted) return;
     // Résolu AVANT tout envoi : le journal (progression comme échec) doit
     // montrer le texte tel qu'exécuté, pas les `{{nom}}` encore littéraux —
     // sinon la personne verrait « {{maire}} » dans son propre journal alors
@@ -387,6 +345,7 @@ async function replay(ws, page, ticket, pendingDownloads, signal) {
         if (note) send(ws, { type: 'note', index: i + 1, note });
       }
     } catch (err) {
+      if (signal.aborted) return;   // l'étape a été coupée par l'arrêt, elle n'a pas échoué
       // On arrête au premier échec : continuer sur une page qui n'est pas celle
       // attendue enchaîne des erreurs sans rapport et masque la vraie cause.
       send(ws, {
@@ -404,10 +363,9 @@ async function replay(ws, page, ticket, pendingDownloads, signal) {
 
   // La fin n'est annoncée qu'une fois les téléchargements écrits : sinon le
   // client afficherait « terminé » avec une liste de fichiers incomplète.
-  if (pendingDownloads) {
-    await settleDownloads(ws, pendingDownloads,
-      { graceMs: DOWNLOAD_GRACE_MS, capMs: DOWNLOAD_CAP_MS });
-  }
+  await settleDownloads(ws, files.pending,
+    { graceMs: DOWNLOAD_GRACE_MS, capMs: DOWNLOAD_CAP_MS });
+  if (signal.aborted) return;
   send(ws, { type: 'finished', total: plan.length });
 }
 
@@ -446,7 +404,7 @@ async function askAi(ws, page, ticket, live, steps, raw) {
 export async function runSession(ws, ticket, { guard = createGuard() } = {}) {
   let browser = null;
   let cdp = null;
-  let pendingDownloads = null;
+  const files = new RunFiles(path.join(DOWNLOAD_ROOT, String(ticket.run_id)), (payload) => send(ws, payload));
   const steps = [];
   // Rempli par setup() au fil de l'eau : si l'initialisation dépasse son délai,
   // le proxy et le navigateur déjà lancés sont quand même fermés.
@@ -465,10 +423,9 @@ export async function runSession(ws, ticket, { guard = createGuard() } = {}) {
   };
 
   try {
-    const setupResult = await withTimeout(setup(ws, ticket, steps, egress, live, guard), 20000, 'Initialisation de la session');
+    const setupResult = await withTimeout(setup(ws, ticket, steps, egress, live, guard, files), 20000, 'Initialisation de la session');
     browser = setupResult.browser;
     cdp = setupResult.cdp;
-    pendingDownloads = setupResult.pendingDownloads;
     const { page } = setupResult;
     live.ask = (text) => askAi(ws, page, ticket, live, steps, text);
 
@@ -487,7 +444,7 @@ export async function runSession(ws, ticket, { guard = createGuard() } = {}) {
       ws.once('close', () => stopped.abort());
       ws.once('robotlab:stop', () => stopped.abort());
       await Promise.race([
-        replay(ws, page, ticket, pendingDownloads, stopped.signal),
+        replay(ws, page, ticket, files, stopped.signal),
         new Promise((resolve) => {
           ws.once('close', resolve);
           ws.once('robotlab:stop', resolve);
@@ -507,8 +464,8 @@ export async function runSession(ws, ticket, { guard = createGuard() } = {}) {
     // fichier : fermer le navigateur là tronquerait le téléchargement sans que
     // rien ne le signale. On laisse les écritures déjà démarrées se terminer
     // (sans nouvelle fenêtre d'attente au démarrage : la session est finie).
-    if (pendingDownloads && pendingDownloads.size > 0) {
-      await settleDownloads(ws, pendingDownloads, { graceMs: 0, capMs: DOWNLOAD_CAP_MS })
+    if (files.pending.size > 0) {
+      await settleDownloads(ws, files.pending, { graceMs: 0, capMs: DOWNLOAD_CAP_MS })
         .catch(() => {});
     }
     if (cdp) await cdp.send('Page.stopScreencast').catch(() => {});
