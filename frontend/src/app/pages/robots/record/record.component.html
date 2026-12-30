@@ -77,7 +77,7 @@
       <div class="side">
       <section class="ai-panel" aria-labelledby="ai-title">
         <h3 id="ai-title">Demander à l'IA</h3>
-        <app-ai-status-banner />
+        <app-ai-state />
         <p class="hint">
           Dites ce que le robot doit faire sur la page : l'IA le fait sous vos yeux et ses gestes
           s'ajoutent au parcours. Le robot les rejouera ensuite tels quels, sans IA.
@@ -98,7 +98,14 @@
                   </ul>
                 }
                 @if (r.state === 'running') {
-                  <p class="hint">L'IA travaille… La page ne répond pas à vos clics pendant ce temps.</p>
+                  <p class="hint">
+                    @if (ai.awaiting()) {
+                      L'IA n'a pas encore répondu : si elle s'était éteinte, elle redémarre en 3 à 4 minutes.
+                      Votre demande partira toute seule. Vous pouvez l'interrompre pour reprendre la main.
+                    } @else {
+                      L'IA travaille… La page ne répond pas à vos clics pendant ce temps.
+                    }
+                  </p>
                 } @else if (r.error) {
                   <app-ai-error [error]="r.error" />
                 } @else {
@@ -117,7 +124,13 @@
           @if (aiBusy()) {
             <button type="button" class="btn-secondary" (click)="cancelAi()">Interrompre</button>
           } @else {
-            <button type="submit" class="btn-primary" [disabled]="!aiText().trim() || status() !== 'live'">Envoyer</button>
+            <button type="submit" class="btn-primary" [disabled]="!aiText().trim() || !ai.usable() || status() !== 'live'">Envoyer</button>
+          }
+          @if (!aiBusy() && !ai.usable() && !ai.notActivated()) {
+            <p class="hint">
+              L'envoi sera possible dès que l'IA sera prête. En attendant, écrivez votre demande
+              ou continuez le parcours vous-même.
+            </p>
           }
         </form>
       </section>

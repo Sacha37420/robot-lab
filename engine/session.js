@@ -332,7 +332,7 @@ function resolveMemoryPlaceholders(step, memory) {
 }
 
 /** Rejoue le parcours enregistré, en signalant chaque étape au client. */
-async function replay(ws, page, ticket, pendingDownloads) {
+async function replay(ws, page, ticket, pendingDownloads, signal) {
   let plan;
   try {
     plan = expand(ticket.steps || [], ticket.variables || {});
@@ -350,6 +350,7 @@ async function replay(ws, page, ticket, pendingDownloads) {
   // jouée — la substitution se fait donc ici, au fil du rejeu, en plus de
   // celle des variables de boucle faite par `expand()`.
   const memory = {};
+  const model = {};   // dernière réponse de l'IA, d'une tâche à l'autre
 
   for (let i = 0; i < plan.length; i++) {
     // Résolu AVANT tout envoi : le journal (progression comme échec) doit
@@ -364,6 +365,8 @@ async function replay(ws, page, ticket, pendingDownloads) {
           runId: ticket.run_id,
           maxIterations: ticket.max_ai_iterations,
           report: (payload) => send(ws, payload),
+          signal,
+          model,
         });
         if (!outcome.ok) {
           throw Object.assign(new Error(outcome.note),
@@ -479,8 +482,12 @@ export async function runSession(ws, ticket, { guard = createGuard() } = {}) {
 
     if (ticket.mode === 'run') {
       // Course volontaire : le client peut fermer/arrêter en cours de rejeu.
+      // Une attente de l'IA peut durer des minutes : l'arrêt doit aussi l'interrompre.
+      const stopped = new AbortController();
+      ws.once('close', () => stopped.abort());
+      ws.once('robotlab:stop', () => stopped.abort());
       await Promise.race([
-        replay(ws, page, ticket, pendingDownloads),
+        replay(ws, page, ticket, pendingDownloads, stopped.signal),
         new Promise((resolve) => {
           ws.once('close', resolve);
           ws.once('robotlab:stop', resolve);

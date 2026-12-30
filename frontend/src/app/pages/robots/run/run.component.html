@@ -9,11 +9,6 @@
     </div>
   </div>
 
-  @if (needsAi()) {
-    <!-- Parcours avec « tâche IA » : état de l'IA du lab pour cette personne. -->
-    <app-ai-status-banner />
-  }
-
   @if (status() === 'loading') {
     <p class="status">Chargement…</p>
   }
@@ -27,7 +22,9 @@
         <p class="hint">
           Ce parcours contient une étape « tâche IA » : elle est pilotée par l'IA du lab,
           sur votre propre compte (Modal, Mistral ou Albert, au choix dans OAuth Hub).
+          Si l'IA est éteinte, le robot la démarre et attend qu'elle soit prête avant de partir.
         </p>
+        <app-ai-state [startable]="false" />
       }
 
       @if (robot()?.warnings?.length) {
@@ -55,6 +52,18 @@
     </section>
   }
 
+  @if (status() === 'waiting-ai') {
+    <section class="panel start-panel">
+      <h3>Votre robot attend l'IA</h3>
+      <app-ai-state [startable]="false" />
+      <p class="hint">
+        Ce robot a besoin de l'IA, qui s'éteint quand personne ne s'en sert. Elle démarre dans
+        votre compte Modal, puis le robot partira tout seul. Gardez cette page ouverte.
+      </p>
+      <button type="button" class="btn-secondary" (click)="cancelWait()">Annuler le lancement</button>
+    </section>
+  }
+
   @if (status() === 'connecting') {
     <p class="status">Démarrage du robot…</p>
   }
@@ -66,6 +75,17 @@
   }
   @if (status() === 'finished') {
     <p class="saved">Exécution terminée.</p>
+  }
+
+  @if (status() === 'running' && ai.awaiting()) {
+    <section class="panel ai-wait">
+      <h3>Le robot attend l'IA</h3>
+      <app-ai-state [startable]="false" />
+      <p class="hint">
+        Le robot reprendra ici tout seul dès que l'IA aura répondu. Sur Modal, elle s'éteint après
+        2 minutes sans demande et met 3 à 4 minutes à redémarrer.
+      </p>
+    </section>
   }
 
   @if (status() === 'running' || status() === 'finished' || (status() === 'failed' && frameSrc())) {

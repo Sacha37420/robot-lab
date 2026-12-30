@@ -4,7 +4,7 @@
 // (capture-script.js) et deviennent donc des étapes ordinaires, rejouées ensuite
 // sans IA. Comme pour une « tâche IA », c'est Django qui décide de chaque geste.
 
-import { askBackend, describeAction } from './ai-pilot.js';
+import { askWhenReady, describeAction } from './ai-pilot.js';
 import { selectorFor, summarize } from './page-summary.js';
 import { readData } from './replay.js';
 import { assertNavigable } from './url-guard.js';
@@ -125,8 +125,9 @@ export async function runAiRequest(page, text, { recordId, maxIterations, earlie
       if (live.dialog) await live.dialog;
       summary = await readPage(page);
       if (signal.aborted) return cancelled;
-      action = await askBackend(
-        { record_id: recordId, objective: text, page: summary, history, earlier }, signal,
+      action = await askWhenReady(
+        { record_id: recordId, objective: text, page: summary, history, earlier },
+        { signal, report: live.report, state: live.model ??= {} },
       );
     } catch (err) {
       if (signal.aborted) return cancelled;
