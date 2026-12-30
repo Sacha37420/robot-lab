@@ -3,9 +3,9 @@ from rest_framework.routers import DefaultRouter
 
 from . import lab_ai
 from .views import (
-    AIStepView, AssistantView, RecordingTicketView, RobotViewSet,
-    RunDownloadListView, RunDownloadView, RunResultView, RunTicketView, StepSchemaView,
-    VerifyTicketView,
+    AIStepView, AssistantView, DuplicateRobotView, MeView, RecordingTicketView,
+    RobotSharingView, RobotShareView, RobotViewSet, RunDownloadListView, RunDownloadView,
+    RunResultView, RunTicketView, StepSchemaView, VerifyTicketView,
 )
 
 router = DefaultRouter()
@@ -18,6 +18,10 @@ urlpatterns = [
     path('ai-status/', lab_ai.status_view),
     # Vocabulaire d'étapes pour l'éditeur manuel — cf. steps.schema_payload().
     path('step-schema/', StepSchemaView.as_view()),
+    path('me/', MeView.as_view()),
+    path('robots/<int:pk>/sharing/', RobotSharingView.as_view()),
+    path('robots/<int:pk>/sharing/<int:share_id>/', RobotShareView.as_view()),
+    path('robots/<int:pk>/duplicate/', DuplicateRobotView.as_view()),
     path('robots/<int:pk>/recording-ticket/', RecordingTicketView.as_view()),
     path('robots/<int:pk>/run-ticket/', RunTicketView.as_view()),
     path('robots/<int:pk>/runs/<int:run_id>/result/', RunResultView.as_view()),

@@ -1,15 +1,22 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { ApiService, Robot, RobotInput } from '../../core/api.service';
+import { ApiService, Robot, RobotAccess, RobotInput } from '../../core/api.service';
+import { ShareComponent } from './share/share.component';
+
+const SECTIONS: { access: RobotAccess; title: string }[] = [
+  { access: 'owner', title: 'Mes robots' },
+  { access: 'shared', title: 'Partagés avec moi' },
+  { access: 'lab', title: 'Robots du lab' },
+];
 
 const EMPTY_FORM: RobotInput = { name: '', description: '', start_url: '' };
 
 @Component({
   selector: 'app-robots',
   standalone: true,
-  imports: [FormsModule, DatePipe, RouterLink],
+  imports: [FormsModule, DatePipe, RouterLink, ShareComponent],
   templateUrl: './robots.component.html',
   styleUrl: './robots.component.scss',
 })
@@ -17,6 +24,14 @@ export class RobotsComponent implements OnInit {
   private api = inject(ApiService);
 
   robots = signal<Robot[]>([]);
+  /** Une section vide n'est pas affichée. */
+  sections = computed(() => SECTIONS
+    .map((section) => ({ ...section, robots: this.robots().filter((r) => r.access === section.access) }))
+    .filter((section) => section.robots.length > 0));
+  /** Faux tant que le serveur ne l'a pas dit : les autres comptes ne font que lancer. */
+  canEdit = signal(false);
+  sharing = signal<Robot | null>(null);
+  duplicating = signal(false);
   loading = signal(true);
   error = signal<string | null>(null);
 
@@ -29,6 +44,10 @@ export class RobotsComponent implements OnInit {
   formError = signal<string | null>(null);
 
   ngOnInit(): void {
+    this.api.getMe().subscribe({
+      next: ({ can_edit }) => this.canEdit.set(can_edit),
+      error: () => this.error.set('Impossible de vérifier vos droits. Rechargez la page.'),
+    });
     this.load();
   }
 
@@ -94,8 +113,32 @@ export class RobotsComponent implements OnInit {
     });
   }
 
+  usesAi(robot: Robot): boolean {
+    return robot.steps.some((step) => step.action === 'ai_task');
+  }
+
+  duplicate(robot: Robot): void {
+    this.duplicating.set(true);
+    this.error.set(null);
+    this.api.duplicateRobot(robot.id).subscribe({
+      next: () => { this.duplicating.set(false); this.load(); },
+      error: (err) => {
+        this.duplicating.set(false);
+        this.error.set(err?.error?.detail ?? "Ce robot n'a pas pu être dupliqué.");
+      },
+    });
+  }
+
+  closeSharing(): void {
+    this.sharing.set(null);
+    this.load();
+  }
+
   remove(robot: Robot): void {
-    if (!confirm(`Supprimer le robot « ${robot.name} » ?`)) return;
+    if (!confirm(`Supprimer le robot « ${robot.name} » ?`
+      + (robot.visibility === 'lab' || robot.share_count
+        ? ' Les personnes avec qui il est partagé ne pourront plus le lancer.' : ''),
+    )) return;
     this.api.deleteRobot(robot.id).subscribe({
       next: () => this.load(),
       error: () => this.error.set('Impossible de supprimer ce robot.'),

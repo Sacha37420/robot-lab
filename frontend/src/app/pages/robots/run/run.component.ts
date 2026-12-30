@@ -17,7 +17,8 @@ type EngineMessage =
   // `ai_error` : corps `ai_*` de Django relayé tel quel par engine/ (I3 v7).
   | { type: 'failed'; index: number; label: string; message: string; ai_error?: unknown }
   | { type: 'finished'; total: number }
-  | { type: 'error'; message: string };
+  // `busy` : le moteur sert déjà un robot, l'exécution n'a pas commencé.
+  | { type: 'error'; code?: 'busy'; message: string };
 
 interface LogLine {
   label: string;
@@ -193,6 +194,12 @@ export class RunComponent implements OnInit, OnDestroy {
         break;
 
       case 'error':
+        if (msg.code === 'busy') {
+          // Rien n'a été joué : pas de résultat à consigner, on peut réessayer.
+          this.status.set('ready');
+          this.message.set(msg.message);
+          break;
+        }
         this.status.set('failed');
         this.message.set(msg.message);
         this.reportResult('error', msg.message);

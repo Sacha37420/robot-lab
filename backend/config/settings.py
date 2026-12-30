@@ -86,6 +86,10 @@ KEYCLOAK_CLIENT_ID = config('KEYCLOAK_CLIENT_ID', default='swagger-ui')
 # personne authentifiée sur ce client passe. Renseigné par create-app-client.sh
 # à partir de --require-group.
 KEYCLOAK_REQUIRED_GROUPS = config('KEYCLOAK_REQUIRED_GROUPS', default='')
+# Parmi eux, ceux qui créent, modifient, dupliquent et partagent des robots ; les
+# autres ne font que lancer ceux qui leur sont partagés (api/access.py). Vide ou
+# absent ⇒ `developers`, jamais « tout le monde ».
+ROBOT_LAB_EDITOR_GROUPS = config('ROBOT_LAB_EDITOR_GROUPS', default='') or 'developers'
 
 # ── engine/ (moteur d'enregistrement/exécution Playwright) ──────────────────────
 # Secret partagé pour le callback interne de vérification de ticket WS — même

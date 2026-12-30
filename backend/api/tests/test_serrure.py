@@ -108,6 +108,7 @@ class InventaireTests(CasRobot):
             '/api/step-schema/', '/api/robots/1/recording-ticket/', '/api/robots/1/run-ticket/',
             '/api/robots/1/runs/1/result/', '/api/robots/1/assistant/', '/api/runs/1/downloads/',
             '/api/runs/1/downloads/f.txt/', '/api/', '/api/ai-status/',
+            '/api/me/', '/api/robots/1/sharing/', '/api/robots/1/sharing/1/', '/api/robots/1/duplicate/',
         ]
         anonyme, etranger = APIClient(), client('eve', azp='admin-cli')
         for route in routes:
@@ -118,8 +119,8 @@ class InventaireTests(CasRobot):
         # Garde-fou : une route ajoutée dans api/urls.py doit passer par cette liste.
         from api import urls
         # 10 depuis le retrait de `ai-config/<provider>/` (chantier « modal-ia »),
-        # 11 avec `ai-status/` (modal-ia v7).
-        self.assertEqual(len(urls.urlpatterns), 11)
+        # 11 avec `ai-status/` (modal-ia v7), 15 avec les partages (Lots 9 et 10).
+        self.assertEqual(len(urls.urlpatterns), 15)
         self.assertEqual(len(urls.router.registry), 1)
 
     def test_documentation_d_api_absente_hors_debug(self):

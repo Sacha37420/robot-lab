@@ -2,7 +2,7 @@
 
 Studio de robots de navigation web du lab : on enregistre un parcours dans une vue live, on le
 retouche (éditeur, assistant IA), puis on le rejoue — téléchargements compris — ou on confie une
-étape à un pilote IA (« tâche IA »). Accès : groupe `developers`. Feuille de route :
+étape à un pilote IA (« tâche IA »). Un robot peut être partagé. Feuille de route :
 `FEUILLE_DE_ROUTE.md`.
 
 ## Architecture
@@ -19,6 +19,30 @@ retouche (éditeur, assistant IA), puis on le rejoue — téléchargements compr
   chaque décision du pilote IA à `/api/internal/ai-step/`, avec la clé partagée
   `ENGINE_INTERNAL_KEY`. Il n'écrit jamais en base et ne voit ni clé d'IA ni jeton.
 - L'engine ne reçoit que ses variables (`environment:` du compose), jamais le `.env` de l'app.
+
+## Accès et partage
+
+L'app est faite pour s'ouvrir à **tous les groupes du lab** (`--require-group` de
+`.keycloak-client-opts`, fichier de l'hôte hors git) ; un compte sans groupe n'entre pas. La règle d'accès
+aux robots est écrite une seule fois, dans `backend/api/access.py` :
+
+| | Propriétaire | Invité par email, ou robot ouvert à tout le lab |
+|---|---|---|
+| Voir, lancer, récupérer ses fichiers | oui | oui |
+| Dupliquer | `developers` | `developers` |
+| Modifier, réenregistrer, assistant IA, partager | `developers` | non |
+| Refermer un partage, supprimer | oui | non |
+
+- Groupes éditeurs : `ROBOT_LAB_EDITOR_GROUPS` (`.env`, défaut `developers`).
+- **Tout nouveau groupe LDAP** est à ajouter à `.keycloak-client-opts`, comme pour `oauth-hub` et
+  `peripheriques` : sinon ses membres sont refusés à tort.
+- Chaque lanceur a ses fichiers, son dernier test et paie ses tâches IA. Un invité ne reçoit ni
+  l'email du propriétaire, ni la liste des invités, ni le HTML capturé à l'enregistrement ; il voit
+  en revanche les valeurs saisies (hors mots de passe) et les variables, ce que la fenêtre
+  « Partager » liste avant l'ouverture.
+- Pendant une exécution, l'engine ignore souris et clavier : lancer ne donne pas la main sur le
+  navigateur. Il ne sert qu'un robot à la fois pour tout le lab, et le dit s'il est occupé.
+- Les invitations suivent l'email du compte : le changer dans l'annuaire les perd.
 
 ## Ce que l'engine peut joindre
 

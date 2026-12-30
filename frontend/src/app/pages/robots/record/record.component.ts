@@ -63,9 +63,10 @@ export class RecordComponent implements OnInit, OnDestroy {
     });
     this.api.getRecordingTicket(this.robotId).subscribe({
       next: ({ ticket }) => this.connect(ticket),
-      error: () => {
+      error: (err) => {
         this.status.set('error');
-        this.errorMessage.set("Impossible d'obtenir un ticket de session (un enregistrement est peut-être déjà en cours).");
+        this.errorMessage.set(err?.error?.detail
+          ?? "Impossible d'obtenir un ticket de session (un enregistrement est peut-être déjà en cours).");
       },
     });
   }

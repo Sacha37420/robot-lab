@@ -327,6 +327,11 @@ def validate_steps(steps):
     return steps
 
 
+def strip_context(steps):
+    """Le parcours sans le HTML capturé : ce qu'en reçoit une personne invitée."""
+    return [{k: v for k, v in step.items() if k != 'context'} for step in steps or []]
+
+
 def loop_issues(steps, variables=None):
     """Ce qui rendrait une boucle inopérante — messages prêts à afficher.
 

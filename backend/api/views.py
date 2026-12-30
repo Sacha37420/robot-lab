@@ -13,38 +13,144 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import lab_ai, prompts
+from .access import (
+    RobotPermission, check_editor, get_editable_robot, get_owned_robot, get_visible_robot,
+    is_editor, is_owner, normalise_email, visible_robots,
+)
 from .ai_client import complete_json
 from .ai_errors import ai_error_response
 from .ai_pilot import MAX_ITERATIONS, PilotError, next_action
 from .downloads import list_downloads, resolve_download
-from .models import RUN_STATUS_CHOICES, EngineTicket, Robot, RobotRun
-from .serializers import RobotSerializer
+from .models import RUN_STATUS_CHOICES, EngineTicket, Robot, RobotRun, RobotShare
+from .serializers import RobotSerializer, RobotShareSerializer
 from .url_policy import raison_refus
 from .steps import (
     StepError, invented_selectors, last_run_summary, loop_issues, restore_context,
-    schema_payload, steps_for_prompt, validate_steps,
+    schema_payload, steps_for_prompt, strip_context, validate_steps,
 )
 
 
 class RobotViewSet(viewsets.ModelViewSet):
-    """CRUD des robots — chacun ne voit et ne modifie que les siens."""
+    """CRUD des robots — chacun voit les siens et ceux qu'on lui partage, et ne
+    modifie que les siens (`api/access.py`)."""
 
     serializer_class = RobotSerializer
+    permission_classes = [RobotPermission]
 
     def get_queryset(self):
-        return Robot.objects.filter(owner_email=self.request.user.email)
+        return visible_robots(self.request.user).prefetch_related('shares')
 
     def perform_create(self, serializer):
-        serializer.save(owner_email=self.request.user.email)
+        serializer.save(owner_email=self.request.user.email, owner_name=_owner_name(self.request.user))
 
 
-def _annuler_tickets_en_attente(robot):
-    """Un nouveau ticket annule ceux qui n'ont pas encore servi (le moteur ne tient
-    qu'une session). Une exécution dont le ticket n'a jamais servi n'a jamais
-    démarré : elle est retirée avec lui. Sinon elle restait « en cours » pour
+def _owner_name(user) -> str:
+    """Nom montré aux invités : l'identifiant du compte, jamais son email (que
+    `username` rend quand le jeton n'a pas de `preferred_username`)."""
+    nom = user.username
+    return '' if '@' in nom else nom[:150]
+
+
+class MeView(APIView):
+    """GET /api/me/ — ce que la personne connectée peut faire dans l'app."""
+
+    def get(self, request):
+        return Response({'can_edit': is_editor(request.user)})
+
+
+def _sharing_payload(robot):
+    return {
+        'visibility': robot.visibility,
+        'shares': RobotShareSerializer(robot.shares.all(), many=True).data,
+    }
+
+
+class RobotSharingView(APIView):
+    """
+    Partages d'un robot, visibles et modifiables par son seul propriétaire.
+
+    GET   /api/robots/<id>/sharing/ — {visibility, shares: [{id, email, created_at}]}
+    PATCH {visibility: 'private' | 'lab'} — ouvre à tout le lab, ou referme
+    POST  {email} — invite une personne (déjà invitée : sans effet, même réponse)
+
+    Partager demande d'être éditeur ; refermer reste possible sans l'être.
+    """
+
+    def get(self, request, pk):
+        return Response(_sharing_payload(get_owned_robot(request.user, pk)))
+
+    def patch(self, request, pk):
+        robot = get_owned_robot(request.user, pk)
+        visibility = request.data.get('visibility')
+        if visibility not in (Robot.VISIBILITY_PRIVATE, Robot.VISIBILITY_LAB):
+            return Response({'detail': 'Visibilité invalide.'}, status=400)
+        if visibility == Robot.VISIBILITY_LAB:
+            check_editor(request.user)
+        self._enregistrer(request, robot, visibility=visibility)
+        return Response(_sharing_payload(robot))
+
+    def post(self, request, pk):
+        robot = get_editable_robot(request.user, pk)
+        serializer = RobotShareSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data['email']
+        if email == normalise_email(robot.owner_email):
+            return Response({'email': ['Ce robot vous appartient déjà.']}, status=400)
+        RobotShare.objects.get_or_create(robot=robot, email=email)
+        self._enregistrer(request, robot)
+        return Response(_sharing_payload(robot), status=201)
+
+    @staticmethod
+    def _enregistrer(request, robot, **champs):
+        # `update()` et non `save()` : partager n'est pas modifier le parcours, la
+        # date de dernière modification ne bouge pas.
+        champs['owner_name'] = _owner_name(request.user)
+        Robot.objects.filter(pk=robot.pk).update(**champs)
+        robot.refresh_from_db()
+
+
+class RobotShareView(APIView):
+    """DELETE /api/robots/<id>/sharing/<share_id>/ — retire une invitation."""
+
+    def delete(self, request, pk, share_id):
+        robot = get_owned_robot(request.user, pk)
+        get_object_or_404(RobotShare, pk=share_id, robot=robot).delete()
+        return Response(status=204)
+
+
+class DuplicateRobotView(APIView):
+    """
+    POST /api/robots/<id>/duplicate/ — copie indépendante d'un robot visible, à la
+    personne qui la demande : privée, sans partage ni exécution. Copier le robot
+    d'autrui n'emporte pas le HTML capturé pendant son enregistrement.
+    """
+
+    SUFFIXE = ' (copie)'
+
+    def post(self, request, pk):
+        robot = get_visible_robot(request.user, pk)
+        check_editor(request.user)
+        copie = Robot.objects.create(
+            owner_email=request.user.email,
+            owner_name=_owner_name(request.user),
+            name=robot.name[:150 - len(self.SUFFIXE)] + self.SUFFIXE,
+            description=robot.description,
+            start_url=robot.start_url,
+            steps=robot.steps if is_owner(request.user, robot) else strip_context(robot.steps),
+            variables=robot.variables,
+        )
+        return Response(RobotSerializer(copie, context={'request': request}).data, status=201)
+
+
+def _annuler_tickets_en_attente(robot, email):
+    """Un nouveau ticket annule ceux de la même personne qui n'ont pas encore servi
+    — jamais ceux d'un autre lanceur du même robot partagé. Une exécution dont le
+    ticket n'a jamais servi n'a jamais démarré : elle est retirée avec lui. Sinon elle restait « en cours » pour
     toujours — sans résultat possible, et toujours éligible au pilote IA
     (`AIStepView` n'accepte qu'un run `running`)."""
-    en_attente = EngineTicket.objects.filter(robot=robot, consumed_at__isnull=True)
+    en_attente = EngineTicket.objects.filter(
+        robot=robot, owner_email=email, consumed_at__isnull=True,
+    )
     RobotRun.objects.filter(
         robot=robot, status='running',
         pk__in=en_attente.filter(run__isnull=False).values('run_id'),
@@ -69,15 +175,13 @@ class RecordingTicketView(APIView):
     """
 
     def post(self, request, pk):
-        robot = get_object_or_404(Robot, pk=pk)
-        if robot.owner_email != request.user.email:
-            raise PermissionDenied("Ce robot ne vous appartient pas.")
+        robot = get_editable_robot(request.user, pk)
         refus = _start_url_refusee(robot)
         if refus:
             return refus
 
         # Purge légère : un ticket non consommé et périmé n'a plus d'utilité.
-        _annuler_tickets_en_attente(robot)
+        _annuler_tickets_en_attente(robot, request.user.email)
 
         ticket = EngineTicket.objects.create(robot=robot, owner_email=request.user.email)
         return Response({'ticket': ticket.token}, status=201)
@@ -95,9 +199,7 @@ class RunTicketView(APIView):
     """
 
     def post(self, request, pk):
-        robot = get_object_or_404(Robot, pk=pk)
-        if robot.owner_email != request.user.email:
-            raise PermissionDenied("Ce robot ne vous appartient pas.")
+        robot = get_visible_robot(request.user, pk)
         if not robot.steps:
             return Response(
                 {'detail': "Ce robot n'a pas encore de parcours enregistré."}, status=400,
@@ -119,7 +221,7 @@ class RunTicketView(APIView):
                 # Même corps que l'erreur levée : état (construction, échec…) compris.
                 return ai_error_response(lab_ai.LabAIError(etat['code'], etat.get('state')))
 
-        _annuler_tickets_en_attente(robot)
+        _annuler_tickets_en_attente(robot, request.user.email)
 
         run = RobotRun.objects.create(
             robot=robot, owner_email=request.user.email, owner_sub=request.user.sub,
@@ -174,10 +276,9 @@ class RunResultView(APIView):
     """
 
     def post(self, request, pk, run_id):
-        robot = get_object_or_404(Robot, pk=pk)
-        if robot.owner_email != request.user.email:
-            raise PermissionDenied("Ce robot ne vous appartient pas.")
-        run = get_object_or_404(RobotRun, pk=run_id, robot=robot)
+        run = get_object_or_404(RobotRun, pk=run_id, robot_id=pk)
+        if run.owner_email != request.user.email:
+            raise PermissionDenied("Cette exécution ne vous appartient pas.")
 
         status = request.data.get('status')
         if status not in _RUN_STATUSES or status == 'running':
@@ -439,7 +540,7 @@ class AssistantView(APIView):
         # tour, et fait foi : la personne peut l'avoir modifié à la main dans
         # l'éditeur entre deux messages. Ne jamais se fier à une version vue
         # plus haut dans la conversation.
-        summary = last_run_summary(robot.runs.exclude(status='running').first())
+        summary = last_run_summary(robot.last_run_of(robot.owner_email))
         return (
             f'Robot : {robot.name}\n'
             f'Description : {robot.description or "(aucune)"}\n'
@@ -452,9 +553,7 @@ class AssistantView(APIView):
         )
 
     def post(self, request, pk):
-        robot = get_object_or_404(Robot, pk=pk)
-        if robot.owner_email != request.user.email:
-            raise PermissionDenied("Ce robot ne vous appartient pas.")
+        robot = get_editable_robot(request.user, pk)
 
         instruction = (request.data.get('instruction') or '').strip()
         if not instruction:
