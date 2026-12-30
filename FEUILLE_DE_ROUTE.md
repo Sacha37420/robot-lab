@@ -156,6 +156,19 @@ leur donner la création de robots.
 - [ ] Ⓟ Demande réelle à Mistral, Albert ou Modal sur un vrai site : qualité des gestes choisis non éprouvée
 **Vérifié le :** 2026-12-30 — non déployé ; **oauth-hub (Lot 8) à déployer avant**, il refuserait sinon `alternatives`. 217 tests backend OK.
 
+## Lot 12 — Dire où en est l'IA, et l'attendre   ·   statut : livré
+**Objectif :** ne jamais laisser quelqu'un devant une IA qui démarre sans le lui dire (3 à 4 minutes sur Modal, extinction après 2 minutes sans demande).
+**Tâches :**
+- [x] `GET/POST /api/ai-runtime/` (`api/ai_runtime.py`) : état du modèle, et démarrage sur un geste de la personne (elle paie)
+- [x] Enregistrement : état affiché, envoi bloqué tant que l'IA n'est pas prête, bouton « Démarrer l'IA »
+- [x] Exécution d'un parcours à tâche IA : l'IA démarre d'abord, l'attente est expliquée, le robot part tout seul ; annulable
+- [x] Moteur : un modèle qui démarre est attendu (12 min au plus) au lieu de faire échouer l'étape après 55 s ; `ai_wait` / `ai_ready` à l'écran ; « Arrêter » interrompt l'attente
+**Tests à passer avant de clore le lot :**
+- [x] `test_ai_runtime.py`, `engine/test/ai-pilot.test.js`, `ai-runtime.spec.ts`
+- [x] Banc navigateur (faux Modal qui s'éteint, démarre, plante) : enregistrement, exécution, panne, IA non activée, Mistral
+- [ ] Ⓟ Un vrai démarrage sur Modal
+**Vérifié le :** 2026-12-30 — non déployé ; **oauth-hub à déployer avant** (l'état suit le choix Mistral/Albert). 223 tests backend, 42 tests moteur.
+
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant
 que l'ancienne tournait, `scripts/app-test.sh` : 107 tests OK, puis `up -d --no-build` ; ports

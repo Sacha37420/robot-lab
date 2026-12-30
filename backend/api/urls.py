@@ -2,6 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from . import lab_ai
+from .ai_runtime import runtime_view
 from .views import (
     AIStepView, AssistantView, DuplicateRobotView, MeView, RecordingTicketView,
     RobotSharingView, RobotShareView, RobotViewSet, RunDownloadListView, RunDownloadView,
@@ -16,6 +17,8 @@ urlpatterns = [
     # chantier « modal-ia » : l'IA passe par oauth-hub, plus aucune clé ici.
     # État de l'IA de l'app pour la personne connectée (I3 v7) : bandeau du frontend.
     path('ai-status/', lab_ai.status_view),
+    # Où en est le modèle (éteint, en démarrage, prêt), et le démarrer.
+    path('ai-runtime/', runtime_view),
     # Vocabulaire d'étapes pour l'éditeur manuel — cf. steps.schema_payload().
     path('step-schema/', StepSchemaView.as_view()),
     path('me/', MeView.as_view()),

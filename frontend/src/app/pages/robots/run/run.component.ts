@@ -1,8 +1,9 @@
-import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, effect, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { ApiService, Robot, RunLogLine } from '../../../core/api.service';
 import { AiErrorComponent } from '../../../shared/lab-ai/ai-error.component';
-import { AiStatusBannerComponent } from '../../../shared/lab-ai/ai-status-banner.component';
+import { AiRuntimeStore } from '../../../shared/ai-runtime/ai-runtime.store';
+import { AiStateComponent } from '../../../shared/ai-runtime/ai-state.component';
 import { readAiError } from '../../../shared/lab-ai/lab-ai';
 
 type EngineMessage =
@@ -12,6 +13,9 @@ type EngineMessage =
   | { type: 'progress'; index: number; total: number; label: string }
   | { type: 'ai_action'; turn: number; total: number; label: string; reasoning: string }
   | { type: 'ai_done'; note: string }
+  // L'IA tarde à répondre (elle démarre peut-être), puis a répondu.
+  | { type: 'ai_wait' }
+  | { type: 'ai_ready' }
   | { type: 'note'; index: number; note: string }
   // Étape « Récupérer une donnée ».
   | { type: 'result'; name: string; value: string }
@@ -39,7 +43,8 @@ interface DownloadedFile {
 @Component({
   selector: 'app-run',
   standalone: true,
-  imports: [RouterLink, AiStatusBannerComponent, AiErrorComponent],
+  imports: [RouterLink, AiStateComponent, AiErrorComponent],
+  providers: [AiRuntimeStore],
   templateUrl: './run.component.html',
   styleUrl: './run.component.scss',
 })
@@ -53,11 +58,12 @@ export class RunComponent implements OnInit, OnDestroy {
 
   robot = signal<Robot | null>(null);
   needsAi = signal(false);
+  protected ai = inject(AiRuntimeStore);
   /** Erreur de l'IA du lab (au lancement, ou pendant une étape « tâche IA ») :
    *  corps `ai_*` affiché par `<app-ai-error>` — phrase et lien viennent du backend. */
   aiError = signal<unknown>(null);
 
-  status = signal<'loading' | 'ready' | 'connecting' | 'running' | 'finished' | 'failed'>('loading');
+  status = signal<'loading' | 'ready' | 'waiting-ai' | 'connecting' | 'running' | 'finished' | 'failed'>('loading');
   message = signal<string | null>(null);
   frameSrc = signal<string | null>(null);
   progress = signal<{ index: number; total: number } | null>(null);
@@ -66,12 +72,23 @@ export class RunComponent implements OnInit, OnDestroy {
   results = signal<{ name: string; value: string }[]>([]);
   copied = signal(false);
 
+  constructor() {
+    // Lancement demandé, IA en démarrage : le robot part dès qu'elle est prête.
+    effect(() => {
+      if (this.status() !== 'waiting-ai') return;
+      if (this.ai.usable() || this.ai.notActivated()) this.launch();
+      else if (this.ai.startNote() || this.ai.startError()) this.status.set('ready');
+      else if (this.ai.canStart()) this.ai.start();
+    });
+  }
+
   ngOnInit(): void {
     this.api.getRobot(this.robotId).subscribe({
       next: (robot) => {
         this.robot.set(robot);
         // Un parcours avec « tâche IA » se paie sur le compte d'IA de la personne.
         this.needsAi.set(robot.steps.some(s => s.action === 'ai_task'));
+        if (this.needsAi()) this.ai.watch();
         this.status.set('ready');
       },
       error: () => {
@@ -86,7 +103,22 @@ export class RunComponent implements OnInit, OnDestroy {
   }
 
   start(): void {
+    this.message.set(null);
+    if (this.needsAi() && !this.ai.usable()) {
+      this.ai.startNote.set(null);
+      this.ai.startError.set(null);
+      this.status.set('waiting-ai');
+    } else this.launch();
+  }
+
+  cancelWait(): void {
+    this.ai.cancelStart();
+    this.status.set('ready');
+  }
+
+  private launch(): void {
     this.status.set('connecting');
+    this.ai.setAwaiting(false);
     this.message.set(null);
     this.aiError.set(null);
     this.log.set([]);
@@ -149,6 +181,14 @@ export class RunComponent implements OnInit, OnDestroy {
         this.progress.set({ index: msg.index, total: msg.total });
         this.closeRunning();
         this.log.update(lines => [...lines, { label: msg.label, state: 'running' }]);
+        break;
+
+      case 'ai_wait':
+        this.ai.setAwaiting(true);
+        break;
+
+      case 'ai_ready':
+        this.ai.setAwaiting(false);
         break;
 
       case 'ai_action':
@@ -227,6 +267,7 @@ export class RunComponent implements OnInit, OnDestroy {
    *  essayé. Best-effort : un échec de ce rapport n'affecte pas ce que la
    *  personne voit déjà en direct dans le journal. */
   private reportResult(status: string, message?: string): void {
+    this.ai.setAwaiting(false);
     if (!this.runId) return;
     const log: RunLogLine[] = this.log().map((line, i) => ({
       index: i + 1,

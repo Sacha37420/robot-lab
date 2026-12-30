@@ -59,6 +59,54 @@ export async function askBackend(payload, signal) {
   return res.json();
 }
 
+// Un modèle éteint met 3 à 4 minutes à démarrer (Modal l'interrompt à 10) ; il s'éteint
+// après 2 minutes sans demande, donc aussi au milieu d'un parcours.
+const MODEL_WAIT_MS = 12 * 60 * 1000;
+const MODEL_AWAKE_MS = 100 * 1000;
+const RETRY_MS = 5000;
+const NOTICE_MS = 8000;
+
+const pause = (ms, signal) => new Promise((resolve) => {
+  if (signal?.aborted) { resolve(); return; }
+  const done = () => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); };
+  const timer = setTimeout(done, ms);
+  signal?.addEventListener('abort', done);
+});
+
+/**
+ * Comme `askBackend`, mais attend un modèle qui démarre au lieu d'échouer.
+ * `report({type: 'ai_wait'})` : pas encore de réponse, l'écran explique l'attente ;
+ * `report({type: 'ai_ready'})` : la réponse est arrivée. `state` : gardé d'un appel à l'autre.
+ */
+export async function askWhenReady(payload, { signal, report, state, retryMs = RETRY_MS,
+  noticeMs = NOTICE_MS, waitMs = MODEL_WAIT_MS }) {
+  const deadline = Date.now() + waitMs;
+  let announced = false;
+  const announce = () => { if (!announced) { announced = true; report({ type: 'ai_wait' }); } };
+  const notice = setTimeout(announce, noticeMs);
+  try {
+    for (;;) {
+      try {
+        const action = await askBackend(payload, signal);
+        state.answeredAt = Date.now();
+        return action;
+      } catch (err) {
+        const code = err.aiError?.code;
+        // Délai dépassé : un modèle qui vient de répondre est lent, un autre peut démarrer.
+        const asleep = !state.answeredAt || Date.now() - state.answeredAt > MODEL_AWAKE_MS;
+        const starting = code === 'ai_warming' || (code === 'ai_timeout' && asleep);
+        if (!starting || signal?.aborted || Date.now() + retryMs > deadline) throw err;
+        announce();
+        await pause(retryMs, signal);
+        if (signal?.aborted) throw err;
+      }
+    }
+  } finally {
+    clearTimeout(notice);
+    if (announced) report({ type: 'ai_ready' });
+  }
+}
+
 /** Exécute l'action choisie. Renvoie un compte rendu court pour l'historique. */
 async function applyAction(page, action) {
   const { tool, args } = action;
@@ -114,7 +162,7 @@ export function describeAction(action, page) {
  * `aiError` : corps `ai_*` de Django (`ai_not_ready`…), relayé tel quel au
  * navigateur, qui en tire la phrase et le lien de gestion.
  */
-export async function runAiTask(page, step, { runId, maxIterations, report }) {
+export async function runAiTask(page, step, { runId, maxIterations, report, signal, model = {} }) {
   const history = [];
   const cap = maxIterations || 12;
 
@@ -123,13 +171,13 @@ export async function runAiTask(page, step, { runId, maxIterations, report }) {
 
     let action;
     try {
-      action = await askBackend({
+      action = await askWhenReady({
         run_id: runId,
         objective: step.objective,
         expected_result: step.expected_result || '',
         page: summary,
         history,
-      });
+      }, { signal, report, state: model });
     } catch (err) {
       return {
         ok: false,
