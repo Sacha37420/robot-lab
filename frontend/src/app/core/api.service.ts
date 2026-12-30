@@ -32,7 +32,9 @@ export interface RobotStep {
   accept?: boolean;
   objective?: string;
   expected_result?: string;
-  /** Nomme le résultat de cette tâche IA pour qu'un `ai_task` plus loin dans
+  /** Ce que lit une étape `extract` : text, href, src ou value. */
+  attribute?: string;
+  /** Nomme le résultat de cette étape (`ai_task`, `extract`) pour qu'un `ai_task` plus loin dans
    *  le parcours puisse le relire via `{{nom}}`. */
   save_as?: string;
   values?: string[];

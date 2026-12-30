@@ -2,6 +2,7 @@
   "version": 1,
   "provider": "modal",
   "title": "Robot Lab",
+  "alternatives": ["mistral", "albert"],
   "services": [
     {"name": "chat", "kind": "chat", "model": "qwen3-4b-instruct"}
   ]

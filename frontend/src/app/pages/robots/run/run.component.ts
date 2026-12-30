@@ -13,6 +13,8 @@ type EngineMessage =
   | { type: 'ai_action'; turn: number; total: number; label: string; reasoning: string }
   | { type: 'ai_done'; note: string }
   | { type: 'note'; index: number; note: string }
+  // Étape « Récupérer une donnée ».
+  | { type: 'result'; name: string; value: string }
   | { type: 'download'; name: string; size: number }
   // `ai_error` : corps `ai_*` de Django relayé tel quel par engine/ (I3 v7).
   | { type: 'failed'; index: number; label: string; message: string; ai_error?: unknown }
@@ -61,12 +63,14 @@ export class RunComponent implements OnInit, OnDestroy {
   progress = signal<{ index: number; total: number } | null>(null);
   log = signal<LogLine[]>([]);
   files = signal<DownloadedFile[]>([]);
+  results = signal<{ name: string; value: string }[]>([]);
+  copied = signal(false);
 
   ngOnInit(): void {
     this.api.getRobot(this.robotId).subscribe({
       next: (robot) => {
         this.robot.set(robot);
-        // Un parcours avec « tâche IA » se paie sur le compte Modal de la personne.
+        // Un parcours avec « tâche IA » se paie sur le compte d'IA de la personne.
         this.needsAi.set(robot.steps.some(s => s.action === 'ai_task'));
         this.status.set('ready');
       },
@@ -87,6 +91,8 @@ export class RunComponent implements OnInit, OnDestroy {
     this.aiError.set(null);
     this.log.set([]);
     this.files.set([]);
+    this.results.set([]);
+    this.copied.set(false);
     this.progress.set(null);
 
     this.api.getRunTicket(this.robotId).subscribe({
@@ -165,6 +171,14 @@ export class RunComponent implements OnInit, OnDestroy {
       case 'note':
         this.log.update(lines => [...lines, {
           label: `Étape ${msg.index} — ${msg.note}`, state: 'done', ai: true,
+        }]);
+        break;
+
+      case 'result':
+        this.results.update(list => [...list, { name: msg.name, value: msg.value }]);
+        // Aussi au journal : c'est lui qui est conservé avec le résultat du test.
+        this.log.update(lines => [...lines, {
+          label: `${msg.name} : ${msg.value || '(vide)'}`, state: 'done', ai: true,
         }]);
         break;
 
@@ -251,6 +265,11 @@ export class RunComponent implements OnInit, OnDestroy {
 
   private patchFile(name: string, state: DownloadedFile['state']): void {
     this.files.update(f => f.map(item => (item.name === name ? { ...item, state } : item)));
+  }
+
+  copyResults(): void {
+    navigator.clipboard?.writeText(this.results().map(r => `${r.name}\t${r.value}`).join('\n'))
+      .then(() => this.copied.set(true), () => {});
   }
 
   stop(): void {

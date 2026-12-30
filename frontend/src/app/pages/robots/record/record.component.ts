@@ -1,7 +1,9 @@
-import { Component, ElementRef, OnDestroy, OnInit, ViewChild, inject, signal } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, ViewChild, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ApiService, RobotStep, StepActionSchema } from '../../../core/api.service';
+import { AiErrorComponent } from '../../../shared/lab-ai/ai-error.component';
+import { AiStatusBannerComponent } from '../../../shared/lab-ai/ai-status-banner.component';
 
 type EngineMessage =
   | { type: 'ready'; startUrl: string }
@@ -10,6 +12,10 @@ type EngineMessage =
   | { type: 'final'; steps: RobotStep[] }
   | { type: 'dialog'; kind: string; message: string; defaultValue: string }
   | { type: 'note'; note: string }
+  // Demande faite à l'IA : début et fin, chaque geste, chaque donnée récupérée.
+  | { type: 'ai_status'; state: 'running' | 'done' | 'failed' | 'cancelled'; note?: string; ai_error?: unknown }
+  | { type: 'ai_action'; label: string; reasoning: string }
+  | { type: 'result'; name: string; value: string }
   | { type: 'error'; message: string };
 
 /** Boîte de dialogue du navigateur en attente d'une réponse de l'utilisateur.
@@ -21,10 +27,20 @@ interface PendingDialog {
   value: string;
 }
 
+/** Une demande à l'IA et ce qu'elle a donné. */
+interface AiRequest {
+  text: string;
+  state: 'running' | 'done' | 'failed' | 'cancelled';
+  lines: { label: string; reasoning?: string }[];
+  note?: string;
+  /** Corps `ai_*` du backend, affiché par `<app-ai-error>`. */
+  error?: unknown;
+}
+
 @Component({
   selector: 'app-record',
   standalone: true,
-  imports: [RouterLink, FormsModule],
+  imports: [RouterLink, FormsModule, AiErrorComponent, AiStatusBannerComponent],
   templateUrl: './record.component.html',
   styleUrl: './record.component.scss',
 })
@@ -46,7 +62,22 @@ export class RecordComponent implements OnInit, OnDestroy {
   notes = signal<string[]>([]);
   /** Étapes du parcours déjà enregistré : l'arrêt de cet enregistrement les remplace. */
   existingSteps = signal(0);
+  @ViewChild('aiThread') private aiThreadRef?: ElementRef<HTMLElement>;
+  aiText = signal('');
+  aiRequests = signal<AiRequest[]>([]);
+  aiBusy = computed(() => this.aiRequests().at(-1)?.state === 'running');
   private actionLabels = signal<Record<string, string>>({});
+
+  constructor() {
+    // La dernière réponse reste en vue ; après le rendu, d'où le délai nul.
+    effect(() => {
+      this.aiRequests();
+      setTimeout(() => {
+        const thread = this.aiThreadRef?.nativeElement;
+        if (thread) thread.scrollTop = thread.scrollHeight;
+      });
+    });
+  }
 
   ngOnInit(): void {
     // Informatif : sans ces deux lectures, la page fonctionne comme avant
@@ -130,6 +161,18 @@ export class RecordComponent implements OnInit, OnDestroy {
         this.notes.update(n => [...n, msg.note]);
         break;
 
+      case 'ai_status':
+        if (msg.state !== 'running') {
+          this.patchAi({ state: msg.state, note: msg.note, error: msg.ai_error });
+        }
+        break;
+      case 'ai_action':
+        this.addAiLine(msg.label, msg.reasoning);
+        break;
+      case 'result':
+        this.addAiLine(`${msg.name} : ${msg.value}`);
+        break;
+
       case 'error':
         this.status.set('error');
         this.errorMessage.set(msg.message);
@@ -148,6 +191,27 @@ export class RecordComponent implements OnInit, OnDestroy {
       value: pending.kind === 'prompt' ? pending.value : '',
     }));
     this.dialog.set(null);
+  }
+
+  /** Envoie une demande : l'IA agit dans la page, ses gestes s'ajoutent au parcours. */
+  askAi(): void {
+    const text = this.aiText().trim();
+    if (!text || this.aiBusy() || this.status() !== 'live') return;
+    this.aiRequests.update(list => [...list, { text, state: 'running', lines: [] }]);
+    this.aiText.set('');
+    this.ws?.send(JSON.stringify({ type: 'ai_request', text }));
+  }
+
+  cancelAi(): void {
+    this.ws?.send(JSON.stringify({ type: 'ai_cancel' }));
+  }
+
+  private patchAi(change: Partial<AiRequest>): void {
+    this.aiRequests.update(list => list.map((r, i) => (i === list.length - 1 ? { ...r, ...change } : r)));
+  }
+
+  private addAiLine(label: string, reasoning?: string): void {
+    this.patchAi({ lines: [...(this.aiRequests().at(-1)?.lines ?? []), { label, reasoning }] });
   }
 
   actionLabel(action: string): string {

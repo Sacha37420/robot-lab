@@ -26,7 +26,7 @@
       @if (needsAi()) {
         <p class="hint">
           Ce parcours contient une étape « tâche IA » : elle est pilotée par l'IA du lab,
-          sur votre propre compte Modal.
+          sur votre propre compte (Modal, Mistral ou Albert, au choix dans OAuth Hub).
         </p>
       }
 
@@ -84,6 +84,21 @@
             <h3>Progression</h3>
             <p class="progress-count">{{ p.index }} / {{ p.total }} étape(s)</p>
             <div class="bar"><span [style.width.%]="p.total ? (p.index / p.total) * 100 : 0"></span></div>
+          </section>
+        }
+
+        @if (results().length) {
+          <section class="panel">
+            <h3>Données récupérées ({{ results().length }})</h3>
+            <dl class="results">
+              @for (r of results(); track $index) {
+                <dt>{{ r.name }}</dt>
+                <dd>{{ r.value || '(vide)' }}</dd>
+              }
+            </dl>
+            <button type="button" class="btn-secondary" (click)="copyResults()">
+              {{ copied() ? 'Copié' : 'Copier' }}
+            </button>
           </section>
         }
 

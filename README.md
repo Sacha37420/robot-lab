@@ -54,10 +54,34 @@ en seconde couche (`engine/url-guard.js`). Côté Django, `start_url` est valid�
 (`api/url_policy.py`). Le conteneur reste sur `dev-net` et `sso-net` : c'est ce filtre, pas le
 réseau, qui l'empêche de joindre un service du lab.
 
-## IA par Modal (chantier modal-ia, 2026-12-12)
+## Demander à l'IA pendant l'enregistrement (2026-12-30)
 
-L'app n'a **aucune clé d'IA** : chaque utilisateur paie avec son propre compte Modal, qu'il relie
-dans oauth-hub (« Mes clés ») avant d'activer l'IA de Robot Lab (« Mes IA »). Les anciennes clés
+Dans la page d'enregistrement, « Demander à l'IA » prend une consigne (« va sur la page d'accueil »,
+« récupère le lien du logo ») : l'IA agit dans la page affichée, et **ses gestes deviennent des
+étapes ordinaires**, rejouées ensuite sans IA.
+
+- `engine/record-pilot.js` conduit la demande (12 gestes au plus) ; Django décide de chaque geste
+  (`/api/internal/ai-step/` avec `record_id`, le ticket d'enregistrement ouvert depuis moins de 2 h),
+  payé par la personne qui enregistre (`EngineTicket.owner_sub`).
+- Les gestes passent par la même capture que ceux d'un humain (`engine/capture-script.js`) : mêmes
+  sélecteurs, même contexte. Ce que la capture ne voit pas (touche autre qu'Entrée, zone d'édition
+  riche) est ajouté au parcours par le moteur.
+- Étape **`extract`** (« Récupérer une donnée ») : `selector`, `attribute` (`text`, `href`, `src`,
+  `value`), `save_as`. Au lancement, la valeur s'affiche dans « Données récupérées », reste au journal du
+  test, et une « tâche IA » plus loin la relit par `{{nom}}`.
+- Pendant une demande, les clics de la personne sont ignorés ; « Interrompre » l'arrête et garde les
+  gestes déjà faits. Une boîte de dialogue du site reste à la main de la personne. Aucun champ de mot
+  de passe n'est rempli ni lu.
+- Messages WebSocket : client `ai_request {text}`, `ai_cancel` ; moteur `ai_status {state: running |
+  done | failed | cancelled, note?, ai_error?}`, `ai_action`, `result {name, value}`, `step`.
+- Limites : la page affichée seule (ni onglet ouvert par un lien, ni contenu d'un cadre `iframe`) ;
+  80 éléments interactifs et 80 images ou textes au plus sont décrits à l'IA.
+
+## IA du lab (chantier modal-ia, 2026-12-12)
+
+L'app n'a **aucune clé d'IA** : chaque utilisateur paie avec son propre compte. Dans oauth-hub, il
+dépose sa clé (« Mes clés ») et choisit pour Robot Lab (« Mes IA ») : **Modal** (à activer), **Mistral**
+ou **Albert** (`alternatives` de `lab-ai.json` ; demande un oauth-hub qui connaît ce champ). Les anciennes clés
 Claude/Mistral de l'app ont été purgées le 2026-12-12 (migrations `0008`, `0009`).
 
 - Client commun `backend/api/lab_ai.py` (copie à l'identique du gabarit du lab, sha256 vérifié par
@@ -75,5 +99,6 @@ Claude/Mistral de l'app ont été purgées le 2026-12-12 (migrations `0008`, `00
 
 - Backend : `python manage.py test` (commande lue par `app-test.sh`) ; hors service :
   `bash chantiers/tests/essai.sh robot-lab` depuis la racine du lab.
-- Engine : `cd engine && npm test` (`node --test`).
+- Engine : `cd engine && npm test` (`node --test`). Dans l'image du moteur, `record.integration.test.js`
+  joue une session entière sous un vrai Chromium : demande à l'IA, parcours obtenu, rejeu.
 - Composants IA du frontend : voir l'en-tête de `frontend/src/app/shared/lab-ai/lab-ai.spec.ts`.

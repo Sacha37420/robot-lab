@@ -3,6 +3,8 @@ import secrets
 from django.db import models
 from django.utils import timezone
 
+# Durée pendant laquelle un enregistrement ouvert peut demander de l'aide à l'IA.
+RECORDING_AI_SECONDS = 2 * 3600
 TICKET_TTL_SECONDS = 30
 
 
@@ -143,6 +145,9 @@ class EngineTicket(models.Model):
     token = models.CharField(max_length=64, unique=True, default=_generate_token)
     robot = models.ForeignKey(Robot, on_delete=models.CASCADE, related_name='tickets')
     owner_email = models.EmailField()
+    # `sub` de la personne qui enregistre : ses demandes à l'IA pendant l'enregistrement
+    # sont payées par son compte, comme `RobotRun.owner_sub` pour une exécution.
+    owner_sub = models.CharField(max_length=255, blank=True, default='')
     mode = models.CharField(max_length=10, choices=MODE_CHOICES, default='record')
     run = models.ForeignKey(
         RobotRun, on_delete=models.CASCADE, related_name='tickets', null=True, blank=True,
@@ -158,6 +163,11 @@ class EngineTicket(models.Model):
             return False
         age = (timezone.now() - self.created_at).total_seconds()
         return age <= TICKET_TTL_SECONDS
+
+    def recording_open(self) -> bool:
+        """Enregistrement commencé il y a peu : seul état où l'IA répond pour ce ticket."""
+        return (self.mode == 'record' and self.consumed_at is not None
+                and (timezone.now() - self.consumed_at).total_seconds() <= RECORDING_AI_SECONDS)
 
     def consume(self) -> None:
         self.consumed_at = timezone.now()

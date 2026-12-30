@@ -146,7 +146,7 @@ class EnregistrerIaTests(SimpleTestCase):
         for path in paths:
             with self.subTest(fichier=path.name):
                 data = json.loads(path.read_text(encoding='utf-8'))
-                self.assertLessEqual(set(data), {'version', 'provider', 'title', 'services'})
+                self.assertLessEqual(set(data), {'version', 'provider', 'title', 'services', 'alternatives'})
                 self.assertEqual(data['version'], 1)
                 self.assertEqual(data['provider'], 'modal')
                 if 'title' in data:

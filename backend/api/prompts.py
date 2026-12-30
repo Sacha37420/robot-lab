@@ -4,6 +4,8 @@ Construit à partir de `steps.py` pour que le vocabulaire décrit à l'IA ne pui
 pas diverger de celui que le validateur accepte.
 """
 
+from .steps import EXTRACT_ATTRIBUTES
+
 SYSTEM = """\
 Tu assistes une personne qui construit un robot de navigation web. Elle décrit \
 en langage naturel ce qu'elle veut changer ; tu proposes le nouveau parcours \
@@ -20,7 +22,7 @@ message fait toujours foi** — jamais une version que tu as proposée plus haut
 Ce que tu ne peux pas faire, et qu'il faut dire plutôt que contourner : tu ne peux \
 pas consulter la page toi-même, et tu ne peux pas lancer une nouvelle exécution du \
 robot. Tu disposes en revanche, pour chaque étape qui cible un élément (`click`, \
-`fill`, `select`, `press`), d'un extrait de son HTML tel qu'il était **au moment de \
+`fill`, `select`, `press`, `extract`), d'un extrait de son HTML tel qu'il était **au moment de \
 l'enregistrement** (`context_shown`) — assez pour voir ses voisins immédiats, son \
 libellé exact, un attribut utile. Si cet extrait est trop étroit pour juger (tu as \
 besoin de voir un ancêtre plus large — un tableau entier, un formulaire), renvoie \
@@ -69,6 +71,11 @@ tout seul dans ce cas.
 - `select` — choisir dans une liste déroulante. Champs : `selector` (obligatoire), \
 `value` ou `variable`.
 - `press` — appuyer sur une touche. Champs : `selector` et `key` (obligatoires).
+- `extract` — récupérer une donnée de la page, montrée à la personne à la fin de \
+l'exécution. Champs, tous obligatoires : `selector`, `attribute` (`text` : le texte \
+affiché, `href` : l'adresse d'un lien, `src` : l'adresse d'une image, `value` : la \
+valeur d'un champ) et `save_as` (le nom de la donnée : lettres, chiffres, tiret bas ; \
+un `ai_task` plus loin peut la relire par `{{nom}}`).
 - `ai_task` — déléguer une portion de navigation à une IA, pour ce qui ne peut pas \
 être figé en étapes (mise en page qui change, étape imprévisible, choix à faire au \
 vu de la page, **recherche ouverte dont la source n'est pas connue à l'avance**). \
@@ -190,6 +197,7 @@ RESPONSE_SCHEMA = {
                     'objective': {'type': 'string'},
                     'expected_result': {'type': 'string'},
                     'save_as': {'type': 'string'},
+                    'attribute': {'type': 'string', 'enum': list(EXTRACT_ATTRIBUTES)},
                     'values': {'type': 'array', 'items': {'type': 'string'}},
                     # Recopié à l'identique depuis l'étape existante — le modèle
                     # ne doit jamais inventer de coordonnées (cf. prompt).

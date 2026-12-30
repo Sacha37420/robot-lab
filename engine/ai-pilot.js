@@ -39,12 +39,14 @@ export function aiErrorBody(body) {
   return out;
 }
 
-export async function askBackend(payload) {
+/** `signal` : interruption facultative, en plus du délai. */
+export async function askBackend(payload, signal) {
+  const timeout = AbortSignal.timeout(DECISION_TIMEOUT_MS);
   const res = await fetch(`${BACKEND_URL}/api/internal/ai-step/`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Engine-Key': ENGINE_KEY },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(DECISION_TIMEOUT_MS),
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -86,7 +88,7 @@ async function applyAction(page, action) {
 }
 
 /** Décrit une action en français — repris tel quel dans le journal du frontend. */
-function describeAction(action, page) {
+export function describeAction(action, page) {
   const { tool, args } = action;
   const label = (i) => {
     const el = (page.elements || []).find(e => e.index === i);
@@ -98,6 +100,8 @@ function describeAction(action, page) {
     case 'select':    return `Choisir « ${args.value} » dans ${label(args.index)}`;
     case 'press':    return `Appuyer sur ${args.key} dans ${label(args.index)}`;
     case 'navigate': return `Aller à ${args.url}`;
+    case 'scroll':   return `Faire défiler la page (${args.to})`;
+    case 'extract':  return `Récupérer « ${args.name} » sur ${label(args.index)}`;
     case 'finish':   return `Objectif atteint : ${args.result}`;
     case 'fail':     return `Abandon : ${args.reason}`;
     default:         return tool;
