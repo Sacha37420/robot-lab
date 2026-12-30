@@ -81,18 +81,17 @@ test('une boucle sans valeurs me prévient, et je la complète', async ({ page }
   const garde = surveiller(page);
   const api = await ouvrirAvecApi(page, 'robots');
   const robot = await creer(api, '/api/robots/', { name: unique('Boucle'), description: '', start_url: DEPART });
-  // La boucle est posée par l'API : l'éditeur ne permet pas d'en taper le nom de variable (voir le
-  // rapport du chantier « parcours »). Ce test porte sur ses valeurs.
-  const pose = await api('PATCH', `/api/robots/${robot.id}/`, {
-    steps: [
-      { action: 'loop_start', variable: 'reference' },
-      { action: 'goto', url: DEPART },
-      { action: 'loop_end' },
-    ],
-  });
-  expect(pose.status, JSON.stringify(pose.corps)).toBe(200);
-
   await ouvrir(page, `robots/${robot.id}/modifier`);
+  await ajouterEtape(page, 'Début de boucle');
+  // Frappe réelle, lettre par lettre : le champ devenait une liste dès la première.
+  await page.getByLabel(/^Variable \(boucler dessus\)/).pressSequentially('reference');
+  await expect(etapes(page)).toHaveText(['Début de boucle sur « reference »']);
+  await ajouterEtape(page, 'Ouvrir une adresse');
+  await page.getByLabel('Adresse à ouvrir').fill(DEPART);
+  await ajouterEtape(page, 'Fin de boucle');
+  await enregistrer(page).click();
+  await expect(page.getByText('Enregistré.', { exact: true })).toBeVisible();
+
   const avertissement = page.getByText('la boucle sur « reference » n\'a aucune valeur');
   await expect(avertissement).toBeVisible();
   const valeurs = page.locator('.variables').getByLabel(/reference — \d+ valeur/);
