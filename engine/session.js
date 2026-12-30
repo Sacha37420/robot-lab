@@ -418,7 +418,7 @@ export async function runSession(ws, ticket) {
     ws.on('message', (raw) => {
       let msg;
       try { msg = JSON.parse(raw.toString()); } catch { return; }
-      handleClientMessage(page, ws, msg, steps).catch((err) => {
+      handleClientMessage(page, ws, msg, steps, ticket.mode).catch((err) => {
         send(ws, { type: 'error', message: String(err.message || err) });
       });
     });
@@ -457,7 +457,13 @@ export async function runSession(ws, ticket) {
   }
 }
 
-async function handleClientMessage(page, ws, msg, steps) {
+// Messages qui pilotent la page : enregistrement seulement.
+const PILOTING = new Set(['mouse', 'wheel', 'key', 'type']);
+
+/** Exportée pour les tests. Pendant une exécution, la vue live se regarde : la personne
+ *  qui lance un robot partagé n'a le droit que de le rejouer, pas de naviguer librement. */
+export async function handleClientMessage(page, ws, msg, steps, mode) {
+  if (mode !== 'record' && PILOTING.has(msg.type)) return;
   switch (msg.type) {
     case 'mouse':
       if (msg.action === 'move') await page.mouse.move(msg.x, msg.y);

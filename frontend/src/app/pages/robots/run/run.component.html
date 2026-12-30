@@ -39,8 +39,16 @@
               <li>{{ warning }}</li>
             }
           </ul>
-          <a [routerLink]="['/robots', robotId, 'modifier']">Corriger dans l'éditeur</a>
+          @if (robot()?.access === 'owner') {
+            <a [routerLink]="['/robots', robotId, 'modifier']">Corriger dans l'éditeur</a>
+          } @else {
+            <p>Seul le propriétaire du robot peut le corriger.</p>
+          }
         </div>
+      }
+
+      @if (message()) {
+        <p class="error" role="alert">{{ message() }}</p>
       }
 
       <button type="button" class="btn-primary" (click)="start()">Lancer le robot</button>

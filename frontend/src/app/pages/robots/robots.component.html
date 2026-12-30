@@ -1,7 +1,9 @@
 <main class="page-robots">
   <div class="page-head">
     <h2>Robots</h2>
-    <button type="button" class="btn-primary" (click)="openCreate()">+ Nouveau robot</button>
+    @if (canEdit()) {
+      <button type="button" class="btn-primary" (click)="openCreate()">+ Nouveau robot</button>
+    }
   </div>
 
   @if (error()) {
@@ -43,42 +45,78 @@
   @if (loading()) {
     <p class="loading">Chargement…</p>
   } @else {
-    <div class="robot-list">
-      @for (robot of robots(); track robot.id) {
-        <section class="card robot-card">
-          <div class="robot-head">
-            <h3>{{ robot.name }}</h3>
-            <span class="updated">{{ robot.updated_at | date:'dd/MM/yyyy' }}</span>
-          </div>
-          @if (robot.description) {
-            <p class="description">{{ robot.description }}</p>
+    @for (section of sections(); track section.access) {
+      <section class="robot-section">
+        <h3 class="section-title">{{ section.title }}</h3>
+        <div class="robot-list">
+          @for (robot of section.robots; track robot.id) {
+            <article class="card robot-card">
+              <div class="robot-head">
+                <h4>{{ robot.name }}</h4>
+                <span class="updated">{{ robot.updated_at | date:'dd/MM/yyyy' }}</span>
+              </div>
+              @if (robot.access !== 'owner' && robot.owner_name) {
+                <p class="description">Robot de {{ robot.owner_name }}</p>
+              }
+              @if (robot.description) {
+                <p class="description">{{ robot.description }}</p>
+              }
+              <a [href]="robot.start_url" target="_blank" rel="noopener" class="start-url">{{ robot.start_url }}</a>
+              <div class="badges">
+                @if (robot.steps.length > 0) {
+                  <span class="badge badge-ok">{{ robot.steps.length }} étape(s) enregistrée(s)</span>
+                } @else {
+                  <span class="badge badge-off">Parcours non enregistré</span>
+                }
+                @if (robot.access === 'owner' && robot.visibility === 'lab') {
+                  <span class="badge badge-shared">Ouvert à tout le lab</span>
+                }
+                @if (robot.share_count) {
+                  <span class="badge badge-shared">Partagé avec {{ robot.share_count }} personne(s)</span>
+                }
+                @if (usesAi(robot)) {
+                  <span class="badge badge-off">IA : votre compte Modal est requis</span>
+                }
+              </div>
+              <div class="robot-actions">
+                @if (robot.steps.length > 0) {
+                  <a [routerLink]="['/robots', robot.id, 'lancer']" class="btn-primary">Lancer</a>
+                }
+                @if (robot.access === 'owner' && canEdit()) {
+                  <a [routerLink]="['/robots', robot.id, 'enregistrer']" class="btn-secondary">
+                    {{ robot.steps.length > 0 ? 'Réenregistrer' : 'Enregistrer le parcours' }}
+                  </a>
+                  <a [routerLink]="['/robots', robot.id, 'modifier']" class="btn-secondary">
+                    Modifier le parcours
+                  </a>
+                  <button type="button" class="btn-secondary" (click)="openEdit(robot)">
+                    Modifier la fiche
+                  </button>
+                }
+                @if (robot.access === 'owner') {
+                  <button type="button" class="btn-secondary" (click)="sharing.set(robot)">Partager</button>
+                }
+                @if (canEdit()) {
+                  <button type="button" class="btn-secondary" [disabled]="duplicating()" (click)="duplicate(robot)">
+                    Dupliquer
+                  </button>
+                }
+                @if (robot.access === 'owner') {
+                  <button type="button" class="btn-danger" (click)="remove(robot)">Supprimer</button>
+                }
+              </div>
+            </article>
           }
-          <a [href]="robot.start_url" target="_blank" rel="noopener" class="start-url">{{ robot.start_url }}</a>
-          @if (robot.steps.length > 0) {
-            <span class="badge badge-ok">{{ robot.steps.length }} étape(s) enregistrée(s)</span>
-          } @else {
-            <span class="badge badge-off">Parcours non enregistré</span>
-          }
-          <div class="robot-actions">
-            @if (robot.steps.length > 0) {
-              <a [routerLink]="['/robots', robot.id, 'lancer']" class="btn-primary">Lancer</a>
-            }
-            <a [routerLink]="['/robots', robot.id, 'enregistrer']" class="btn-secondary">
-              {{ robot.steps.length > 0 ? 'Réenregistrer' : 'Enregistrer le parcours' }}
-            </a>
-            <a [routerLink]="['/robots', robot.id, 'modifier']" class="btn-secondary">
-              Modifier le parcours
-            </a>
-            <button type="button" class="btn-secondary" (click)="openEdit(robot)">
-              Modifier la fiche
-            </button>
-            <button type="button" class="btn-danger" (click)="remove(robot)">Supprimer</button>
-          </div>
-        </section>
-      }
-      @if (robots().length === 0) {
-        <p class="empty">Aucun robot pour l'instant — créez-en un.</p>
-      }
-    </div>
+        </div>
+      </section>
+    } @empty {
+      <p class="empty">
+        {{ canEdit() ? "Aucun robot pour l'instant — créez-en un." : "Aucun robot ne vous est partagé pour l'instant." }}
+      </p>
+    }
   }
 </main>
+
+@if (sharing(); as robot) {
+  <app-share [robot]="robot" [canShare]="canEdit()" (closed)="closeSharing()" />
+}

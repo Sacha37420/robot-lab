@@ -1,7 +1,8 @@
 from rest_framework import serializers
 
-from .models import Robot
-from .steps import StepError, loop_issues, validate_steps
+from .access import is_owner, normalise_email
+from .models import Robot, RobotShare
+from .steps import StepError, loop_issues, strip_context, validate_steps
 from .url_policy import raison_refus
 
 
@@ -22,20 +23,54 @@ class RobotSerializer(serializers.ModelSerializer):
     # steps × variables, qui change à chaque modification de l'un ou l'autre.
     warnings = serializers.SerializerMethodField()
     last_run = serializers.SerializerMethodField()
+    # Ce que la personne connectée peut en faire : 'owner', 'shared' (invitée) ou 'lab'.
+    access = serializers.SerializerMethodField()
+    share_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Robot
         fields = [
             'id', 'name', 'description', 'start_url', 'steps', 'variables',
-            'warnings', 'last_run', 'created_at', 'updated_at',
+            'warnings', 'last_run', 'access', 'owner_name', 'visibility', 'share_count',
+            'created_at', 'updated_at',
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        # `visibility` ne se change que par /sharing/, réservé au propriétaire.
+        read_only_fields = ['id', 'owner_name', 'visibility', 'created_at', 'updated_at']
+
+    def _user(self):
+        """Lecteur de la réponse. Sans `request` dans le contexte, on ne sait pas qui
+        lit : traité comme un tiers, jamais comme le propriétaire."""
+        request = self.context.get('request')
+        return getattr(request, 'user', None)
+
+    def _owned(self, obj) -> bool:
+        user = self._user()
+        return user is not None and is_owner(user, obj)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not self._owned(instance):
+            # HTML de la page tel que le propriétaire la voyait en enregistrant.
+            data['steps'] = strip_context(data['steps'])
+        return data
+
+    def get_access(self, obj) -> str:
+        if self._owned(obj):
+            return 'owner'
+        email = normalise_email(getattr(self._user(), 'email', ''))
+        invite = email and any(share.email == email for share in obj.shares.all())
+        return 'shared' if invite else 'lab'
+
+    def get_share_count(self, obj):
+        return len(obj.shares.all()) if self._owned(obj) else None
 
     def get_warnings(self, obj) -> list:
         return loop_issues(obj.steps, obj.variables)
 
     def get_last_run(self, obj):
-        run = obj.runs.exclude(status='running').first()
+        # Le journal reprend les valeurs saisies : chacun ne voit que ses propres tests.
+        user = self._user()
+        run = obj.last_run_of(user.email) if user is not None else None
         return LastRunSerializer(run).data if run else None
 
     def validate_start_url(self, value):
@@ -63,3 +98,15 @@ class RobotSerializer(serializers.ModelSerializer):
                     f"Variable « {name} » : doit être une liste de chaînes."
                 )
         return value
+
+
+class RobotShareSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RobotShare
+        fields = ['id', 'email', 'created_at']
+        read_only_fields = ['id', 'created_at']
+
+    def validate_email(self, value):
+        # Rapprochée de l'email du jeton : une majuscule de trop et la personne
+        # invitée ne verrait jamais le robot.
+        return normalise_email(value)

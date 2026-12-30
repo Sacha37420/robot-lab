@@ -1,0 +1,87 @@
+<dialog #dlg class="share" aria-labelledby="share-title" (close)="closed.emit()">
+  <div class="share-head">
+    <h3 id="share-title">Partager « {{ robot.name }} »</h3>
+    <button type="button" class="btn-secondary" (click)="close()">Fermer</button>
+  </div>
+
+  <p class="hint">
+    Les personnes choisies peuvent voir et lancer ce robot, pas le modifier. Elles lancent
+    toujours sa dernière version. Un développeur peut aussi en faire sa propre copie.
+  </p>
+
+  @if (error()) {
+    <p class="error" role="alert">{{ error() }}</p>
+  }
+
+  @if (exposed.length > 0) {
+    <details class="exposed" [open]="confirmingLab()">
+      <summary>{{ exposed.length }} valeur(s) de ce parcours seront lisibles</summary>
+      <ul>
+        @for (value of exposed; track value) {
+          <li>{{ value }}</li>
+        }
+      </ul>
+    </details>
+  }
+
+  @if (sharing(); as s) {
+    <section>
+      <h4>Tout le lab</h4>
+      @if (s.visibility === 'lab') {
+        <p>Tous les membres du lab peuvent lancer ce robot.</p>
+        <button type="button" class="btn-secondary" [disabled]="busy()" (click)="setVisibility('private')">
+          Ne plus ouvrir à tout le lab
+        </button>
+      } @else if (confirmingLab()) {
+        <p class="confirm">
+          Tous les membres du lab verront ce robot, son adresse de départ et tout son parcours.
+          @if (exposed.length > 0) {
+            Vérifiez les valeurs listées ci-dessus : identifiants et emails compris.
+          }
+        </p>
+        <div class="row">
+          <button type="button" class="btn-secondary" (click)="confirmingLab.set(false)">Annuler</button>
+          <button type="button" class="btn-primary" [disabled]="busy()" (click)="setVisibility('lab')">
+            Confirmer l'ouverture
+          </button>
+        </div>
+      } @else {
+        <p>Ce robot n'est pas ouvert à tout le lab.</p>
+        @if (canShare) {
+          <button type="button" class="btn-secondary" (click)="confirmingLab.set(true)">
+            Ouvrir à tout le lab
+          </button>
+        }
+      }
+    </section>
+
+    <section>
+      <h4>Personnes invitées</h4>
+      @if (canShare) {
+        <form class="row" (ngSubmit)="invite()">
+          <label class="field">
+            <span>Email du compte</span>
+            <input type="email" name="email" [(ngModel)]="email" autocomplete="off" />
+          </label>
+          <button type="submit" class="btn-primary" [disabled]="busy()">Inviter</button>
+        </form>
+        <p class="hint">
+          L'adresse n'est pas vérifiée et aucun email n'est envoyé : prévenez la personne.
+        </p>
+      }
+      <ul class="people">
+        @for (share of s.shares; track share.id) {
+          <li>
+            <span>{{ share.email }}</span>
+            <button
+              type="button" class="btn-danger" [disabled]="busy()" (click)="remove(share.id)"
+              [attr.aria-label]="'Retirer ' + share.email"
+            >Retirer</button>
+          </li>
+        } @empty {
+          <li class="hint">Personne pour l'instant.</li>
+        }
+      </ul>
+    </section>
+  }
+</dialog>

@@ -14,7 +14,18 @@ class Robot(models.Model):
     authentifié classique — `engine/` lui-même n'a aucun droit d'écriture en base.
     """
 
+    VISIBILITY_PRIVATE = 'private'
+    VISIBILITY_LAB = 'lab'
+    VISIBILITY_CHOICES = [(VISIBILITY_PRIVATE, 'Privé'), (VISIBILITY_LAB, 'Tout le lab')]
+
     owner_email = models.EmailField()
+    # Nom montré aux personnes à qui le robot est partagé, à la place de l'email
+    # du propriétaire. Vide pour un robot antérieur au partage : posé au partage.
+    owner_name = models.CharField(max_length=150, blank=True, default='')
+    # 'lab' : tout compte admis dans l'app peut voir et lancer le robot (api/access.py).
+    visibility = models.CharField(
+        max_length=10, choices=VISIBILITY_CHOICES, default=VISIBILITY_PRIVATE,
+    )
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True)
     start_url = models.URLField()
@@ -31,6 +42,30 @@ class Robot(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+    def last_run_of(self, email):
+        """Dernier test terminé, lancé par cette personne — un robot partagé a
+        plusieurs lanceurs, et un journal ne concerne que le sien."""
+        return self.runs.filter(owner_email=email).exclude(status='running').first()
+
+
+class RobotShare(models.Model):
+    """Droit de voir et de lancer un robot, donné à une personne désignée par son
+    email (en minuscules). Elle n'a pas besoin de s'être déjà connectée."""
+
+    robot = models.ForeignKey(Robot, on_delete=models.CASCADE, related_name='shares')
+    email = models.EmailField(max_length=254, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'robot_shares'
+        ordering = ['email']
+        constraints = [
+            models.UniqueConstraint(fields=['robot', 'email'], name='uniq_share_per_robot'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.robot_id} -> {self.email}'
 
 
 def _generate_token() -> str:

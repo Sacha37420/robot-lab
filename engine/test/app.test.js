@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import WebSocket from 'ws';
-import { createEngineServer } from '../app.js';
+import { BUSY_MESSAGE, createEngineServer } from '../app.js';
 
 function deferred() {
   let resolve; const promise = new Promise((r) => { resolve = r; });
@@ -69,8 +69,9 @@ test('un ticket invalide ne prend jamais le verrou', async () => {
 
 test('un ticket valide prend le verrou, une seconde session est refusée, le verrou est rendu', async () => {
   const end = deferred();
+  const verified = [];
   const engine = await start({
-    verifyTicket: async (t) => ({ mode: 'record', token: t }),
+    verifyTicket: async (t) => { verified.push(t); return { mode: 'record', token: t }; },
     runSession: async (ws, ticket) => {
       assert.equal(ticket.token, 'un');
       ws.send(JSON.stringify({ type: 'ready' }));
@@ -83,8 +84,12 @@ test('un ticket valide prend le verrou, une seconde session est refusée, le ver
     assert.equal(first.opened, true);
     assert.equal(engine.state.busy, true);
 
+    // La seconde est refusée en disant pourquoi, sans vérifier (donc consommer) son ticket :
+    // verifyTicket ne voit que « un », runSession l'affirme.
     const second = await open(engine.port, 'deux');
-    assert.equal(second.opened, false);
+    await closed(second.ws);
+    assert.deepEqual(second.messages, [{ type: 'error', code: 'busy', message: BUSY_MESSAGE }]);
+    assert.deepEqual(verified, ['un']);
     assert.equal(engine.state.busy, true);
 
     end.resolve();

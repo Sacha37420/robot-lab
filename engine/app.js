@@ -2,6 +2,8 @@ import express from 'express';
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 
+export const BUSY_MESSAGE = 'Le moteur est occupé par un autre robot. Réessayez dans quelques minutes.';
+
 /**
  * Serveur de l'engine, sans Playwright : `verifyTicket` et `runSession` sont
  * injectés (server.js donne les vrais, les tests des faux).
@@ -22,6 +24,15 @@ export function createEngineServer({ verifyTicket, runSession }) {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
+  /** Accepte la connexion le temps d'en donner le motif de refus, puis ferme. */
+  function refuse(req, socket, head, reason) {
+    if (!socket.readable || !socket.writable) { socket.destroy(); return; }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.send(JSON.stringify({ type: 'error', ...reason }));
+      ws.close(1008, 'session refusée');
+    });
+  }
+
   server.on('upgrade', async (req, socket, head) => {
     socket.on('error', () => {});
     let url;
@@ -29,9 +40,9 @@ export function createEngineServer({ verifyTicket, runSession }) {
     if (url.pathname !== '/ws') { socket.destroy(); return; }
     const token = url.searchParams.get('ticket');
     if (!token) { socket.destroy(); return; }
-    // Refus immédiat si occupé : le ticket n'est pas consommé, l'utilisateur
-    // peut réessayer avec le même.
-    if (state.busy) { socket.destroy(); return; }
+    // Refus immédiat si occupé, en le disant : le ticket n'est pas consommé.
+    // `code: 'busy'` : la session n'a pas commencé, il suffit de réessayer.
+    if (state.busy) { refuse(req, socket, head, { code: 'busy', message: BUSY_MESSAGE }); return; }
 
     let ticket = null;
     let refusal = null;
@@ -44,16 +55,14 @@ export function createEngineServer({ verifyTicket, runSession }) {
     if (refusal !== null) {
       // Ticket invalide : on dit pourquoi puis on ferme — sans jamais toucher
       // au verrou.
-      if (!socket.readable || !socket.writable) { socket.destroy(); return; }
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        ws.send(JSON.stringify({ type: 'error', message: refusal }));
-        ws.close(1008, 'ticket refusé');
-      });
+      refuse(req, socket, head, { message: refusal });
       return;
     }
 
-    // Un autre ticket a pu être validé pendant notre propre vérification.
-    if (state.busy || !socket.readable || !socket.writable) { socket.destroy(); return; }
+    if (!socket.readable || !socket.writable) { socket.destroy(); return; }
+    // Un autre ticket a pu être validé pendant notre propre vérification. Le nôtre
+    // est consommé : pas de `code: 'busy'`, l'exécution est à consigner en erreur.
+    if (state.busy) { refuse(req, socket, head, { message: BUSY_MESSAGE }); return; }
     state.busy = true;
     let started = false;
     // Si `ws` abandonne l'upgrade (socket fermée entre-temps), le rappel n'est

@@ -118,6 +118,31 @@ l'échec et pendant (contrat modal-ia v7.1, § 9).
 - [x] Suite backend verte (172 tests : 409 en construction et en échec, budget vers « Mes clés », `/api/ai-status/`) ; engine `node --test` 29/29 ; `ng build` ; `lab-ai.spec.ts` 9/9
 **Vérifié le :** 2026-12-12 — hors service (banc `essai.sh`, conteneurs jetables), non déployé. Reste : affichage réel dans un navigateur, avec un vrai oauth-hub.
 
+## Lot 9 — Partage de robots   ·   statut : livré
+**Objectif :** donner le droit de lancer un robot à une personne (email) ou à tout le lab, sans le
+droit de le modifier ; permettre d'en faire sa propre copie.
+**Tâches :**
+- [x] Règle d'accès en un seul endroit (`backend/api/access.py`) ; `RobotShare`, `Robot.visibility`, `Robot.owner_name` (migration `0010`)
+- [x] Routes `/api/robots/<id>/sharing/`, `/sharing/<share_id>/`, `/duplicate/`, `/api/me/`
+- [x] Cloisonnement entre lanceurs : dernier test, assistant, résultat, tickets en attente ; HTML capturé réservé au propriétaire
+- [x] Engine : souris et clavier ignorés pendant une exécution ; refus « moteur occupé » expliqué
+- [x] Frontend : sections « Mes robots », « Partagés avec moi », « Robots du lab » ; fenêtre « Partager » ; « Dupliquer »
+**Tests à passer avant de clore le lot :**
+- [x] `api/tests/test_partage.py` ; engine `npm test` ; `ng build` ; parcours `frontend/e2e/parcours/partage.spec.ts`
+**Vérifié le :** 2026-12-30 — hors service, non déployé : 208 tests backend (`essai.sh`), 32 tests engine dans l'image (vrai Chromium), `ng build`, 7 parcours et un scénario à deux comptes (propriétaire, membre de `famille`) sur une pile jetable avec un Keycloak simulé.
+
+## Lot 10 — App ouverte à tous les groupes du lab   ·   statut : en cours
+**Objectif :** qu'un robot ouvert à tout le lab soit réellement lançable par tous ses membres, sans
+leur donner la création de robots.
+**Tâches :**
+- [x] `ROBOT_LAB_EDITOR_GROUPS` (défaut `developers`) : création, modification, duplication, partage
+- [ ] Après fusion, juste avant le déploiement, avec le propriétaire : `--require-group` de `.keycloak-client-opts` (fichier de l'hôte, hors git) porté à la liste d'`oauth-hub`. Jamais avec une version antérieure au Lot 9 : elle laisserait tout le lab créer des robots
+- [ ] Un compte réel hors `developers` essayé
+**Tests à passer avant de clore le lot :**
+- [x] Compte d'un autre groupe : lance, ne crée ni ne modifie ; compte sans groupe : refusé (`test_partage.py`)
+- [ ] `cloisonnement.spec.ts` rejoué par le moteur après déploiement
+**Vérifié le :** 
+
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant
 que l'ancienne tournait, `scripts/app-test.sh` : 107 tests OK, puis `up -d --no-build` ; ports

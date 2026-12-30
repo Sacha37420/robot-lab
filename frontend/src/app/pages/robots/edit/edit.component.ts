@@ -1,7 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { Component, HostListener, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   ApiService, AssistantProposal, LastRun, Robot, RobotStep, RunLogLine, StepActionSchema,
   StepFieldSchema,
@@ -36,6 +36,7 @@ function fields(step: RobotStep): StepRecord {
 export class EditComponent implements OnInit {
   private api = inject(ApiService);
   private route = inject(ActivatedRoute);
+  private router = inject(Router);
 
   robotId = Number(this.route.snapshot.paramMap.get('id'));
 
@@ -65,7 +66,15 @@ export class EditComponent implements OnInit {
     });
 
     this.api.getRobot(this.robotId).subscribe({
-      next: (robot) => { this.load(robot); this.loading.set(false); },
+      next: (robot) => {
+        // Robot partagé : il se lance, il ne s'édite pas.
+        if (robot.access !== 'owner') {
+          void this.router.navigate(['/robots', this.robotId, 'lancer'], { replaceUrl: true });
+          return;
+        }
+        this.load(robot);
+        this.loading.set(false);
+      },
       error: () => {
         this.loading.set(false);
         this.error.set('Impossible de charger ce robot.');
@@ -149,6 +158,7 @@ export class EditComponent implements OnInit {
         this.error.set(
           err?.error?.steps?.[0]
           ?? err?.error?.variables?.[0]
+          ?? err?.error?.detail
           ?? "Le parcours n'a pas pu être enregistré.",
         );
       },

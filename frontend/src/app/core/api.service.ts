@@ -64,8 +64,23 @@ export interface LastRun {
   error_message: string;
 }
 
+/** Ce que la personne connectée peut faire du robot : tout s'il est à elle, sinon le
+ *  lancer — invitée par son propriétaire (`shared`) ou ouvert à tout le lab (`lab`). */
+export type RobotAccess = 'owner' | 'shared' | 'lab';
+
+export interface RobotSharing {
+  visibility: 'private' | 'lab';
+  shares: { id: number; email: string; created_at: string }[];
+}
+
 export interface Robot {
   id: number;
+  access: RobotAccess;
+  /** Identifiant du propriétaire ; vide pour un ancien robot jamais partagé. */
+  owner_name: string;
+  visibility: 'private' | 'lab';
+  /** Nombre de personnes invitées — connu du seul propriétaire. */
+  share_count: number | null;
   name: string;
   description: string;
   start_url: string;
@@ -143,6 +158,31 @@ export class ApiService {
 
   getRobot(id: number): Observable<Robot> {
     return this.http.get<Robot>(`${this.base}/api/robots/${id}/`);
+  }
+
+  /** Créer, modifier, dupliquer et partager : réservé aux développeurs du lab. */
+  getMe(): Observable<{ can_edit: boolean }> {
+    return this.http.get<{ can_edit: boolean }>(`${this.base}/api/me/`);
+  }
+
+  duplicateRobot(id: number): Observable<Robot> {
+    return this.http.post<Robot>(`${this.base}/api/robots/${id}/duplicate/`, {});
+  }
+
+  getSharing(id: number): Observable<RobotSharing> {
+    return this.http.get<RobotSharing>(`${this.base}/api/robots/${id}/sharing/`);
+  }
+
+  setVisibility(id: number, visibility: 'private' | 'lab'): Observable<RobotSharing> {
+    return this.http.patch<RobotSharing>(`${this.base}/api/robots/${id}/sharing/`, { visibility });
+  }
+
+  addShare(id: number, email: string): Observable<RobotSharing> {
+    return this.http.post<RobotSharing>(`${this.base}/api/robots/${id}/sharing/`, { email });
+  }
+
+  removeShare(id: number, shareId: number): Observable<void> {
+    return this.http.delete<void>(`${this.base}/api/robots/${id}/sharing/${shareId}/`);
   }
 
   getRecordingTicket(id: number): Observable<{ ticket: string }> {
