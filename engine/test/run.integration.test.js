@@ -69,3 +69,15 @@ test('export que le site met longtemps à préparer : gardé', options, async ()
   assert.match(ws.all.find((m) => m.type === 'note').note, /clic fait/);
   assert.equal(await read(announced(ws)[0][0]), 'contenu de /export');
 });
+
+test("échec en route : les lignes déjà récupérées sont quand même dans le tableau", options, async () => {
+  const { ws, session, read } = start([
+    { action: 'extract', selector: '#a', attribute: 'text', save_as: 'lien' },
+    { action: 'add_row', filename: 'liens', columns: ['lien'] },
+    { action: 'press', selector: '#b', key: 'ToucheInconnue' },
+  ]);
+  await session;
+  assert.ok(ws.all.some((m) => m.type === 'failed'), JSON.stringify(ws.all));
+  assert.deepEqual(announced(ws), [['liens.csv', 'table']]);
+  assert.equal(await read('liens.csv'), '\ufefflien\r\nA\r\n');
+});

@@ -7,7 +7,7 @@ from .results import RunFileContentView, RunFileView, RunKeepFileView, RunListVi
 from .views import (
     AIStepView, AssistantView, DuplicateRobotView, MeView, RecordingTicketView,
     RobotSharingView, RobotShareView, RobotViewSet, RunDownloadListView, RunDownloadView,
-    RunResultView, RunTicketView, StepSchemaView, VerifyTicketView,
+    RunResultView, RunTicketView, StepSchemaView, VerifyTicketView, WriteFileView,
 )
 
 router = DefaultRouter()
@@ -41,5 +41,6 @@ urlpatterns = [
     path('runs/<int:run_id>/downloads/<path:name>/', RunDownloadView.as_view()),
     path('internal/verify-ticket/', VerifyTicketView.as_view()),
     path('internal/ai-step/', AIStepView.as_view()),
+    path('internal/write-file/', WriteFileView.as_view()),
     path('', include(router.urls)),
 ]

@@ -39,10 +39,10 @@ export function aiErrorBody(body) {
   return out;
 }
 
-/** `signal` : interruption facultative, en plus du délai. */
-export async function askBackend(payload, signal) {
+/** `signal` : interruption facultative, en plus du délai. `route` : `ai-step` ou `write-file`. */
+export async function askBackend(payload, signal, route = 'ai-step') {
   const timeout = AbortSignal.timeout(DECISION_TIMEOUT_MS);
-  const res = await fetch(`${BACKEND_URL}/api/internal/ai-step/`, {
+  const res = await fetch(`${BACKEND_URL}/api/internal/${route}/`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Engine-Key': ENGINE_KEY },
     body: JSON.stringify(payload),
@@ -79,7 +79,7 @@ const pause = (ms, signal) => new Promise((resolve) => {
  * `report({type: 'ai_ready'})` : la réponse est arrivée. `state` : gardé d'un appel à l'autre.
  */
 export async function askWhenReady(payload, { signal, report, state, retryMs = RETRY_MS,
-  noticeMs = NOTICE_MS, waitMs = MODEL_WAIT_MS }) {
+  noticeMs = NOTICE_MS, waitMs = MODEL_WAIT_MS, route }) {
   const deadline = Date.now() + waitMs;
   let announced = false;
   const announce = () => { if (!announced) { announced = true; report({ type: 'ai_wait' }); } };
@@ -87,7 +87,7 @@ export async function askWhenReady(payload, { signal, report, state, retryMs = R
   try {
     for (;;) {
       try {
-        const action = await askBackend(payload, signal);
+        const action = await askBackend(payload, signal, route);
         state.answeredAt = Date.now();
         return action;
       } catch (err) {

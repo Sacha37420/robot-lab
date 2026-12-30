@@ -16,9 +16,26 @@ retouche (éditeur, assistant IA), puis on le rejoue — téléchargements compr
 - Le frontend appelle l'API avec le jeton Keycloak de la personne ; il ne joint l'engine que par
   WebSocket, avec un **ticket** à usage unique créé par le backend (jamais avec le jeton).
 - L'engine vérifie chaque ticket auprès du backend (`/api/internal/verify-ticket/`) et demande
-  chaque décision du pilote IA à `/api/internal/ai-step/`, avec la clé partagée
+  chaque décision du pilote IA à `/api/internal/ai-step/` (et le contenu d'un fichier à
+  `/api/internal/write-file/`), avec la clé partagée
   `ENGINE_INTERNAL_KEY`. Il n'écrit jamais en base et ne voit ni clé d'IA ni jeton.
 - L'engine ne reçoit que ses variables (`environment:` du compose), jamais le `.env` de l'app.
+
+## Fichiers produits par un robot
+
+Trois sources : un téléchargement sur le site, l'étape « Écrire un fichier avec l'IA » (`write_file` :
+texte, Markdown, CSV ou JSON, d'après la page affichée et les données récupérées) et l'étape « Ajouter
+une ligne à un tableau » (`add_row` : CSV, sans IA).
+
+1. L'engine écrit dans le volume `downloads` (`run-files.js`, `run-outputs.js`) et annonce le fichier.
+   Tableaux et textes complétés au fil des tours sont écrits à la fin, y compris après un échec ou un arrêt.
+2. Le navigateur demande à l'API de le ranger (`POST /api/runs/<id>/files/`). Le backend le dépose dans
+   l'**espace personnel Storage** de qui a lancé le robot, avec son jeton : `robot-lab/<robot>/<date>/`.
+3. La page « Résultats » liste les exécutions et leurs fichiers. Page fermée trop tôt : le fichier y est rangé à
+   la visite suivante. Storage refuse ou ne répond pas : le fichier se télécharge directement, une seule fois.
+
+`STORAGE_API_URL` désigne Storage, dont le `KEYCLOAK_TRUSTED_CLIENTS` doit contenir `robot-lab`. Un groupe
+admis ici mais pas dans Storage n'a que le téléchargement direct.
 
 ## Accès et partage
 

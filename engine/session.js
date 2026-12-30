@@ -4,8 +4,9 @@ import { runAiTask } from './ai-pilot.js';
 import { runAiRequest } from './record-pilot.js';
 import { captureInit } from './capture-script.js';
 import { chromiumLaunchOptions, installRouteGuard, startEgressProxy } from './egress-proxy.js';
-import { describe, expand, readData, runStep, substitutePlaceholders } from './replay.js';
+import { describe, expand, readData, runStep, substituteTexts } from './replay.js';
 import { RunFiles } from './run-files.js';
+import { RunOutputs } from './run-outputs.js';
 import { createGuard } from './url-guard.js';
 
 const DOWNLOAD_ROOT = process.env.ROBOT_DOWNLOAD_ROOT || '/downloads';
@@ -273,22 +274,8 @@ async function settleDownloads(ws, pending, { graceMs, capMs }) {
   }
 }
 
-/** Résout les `{{nom}}` d'un `ai_task` avec la mémoire accumulée jusqu'ici.
- *  No-op sur toute autre action — seul `ai_task` porte du texte libre où un
- *  `{{nom}}` peut apparaître (cf. steps.py). */
-function resolveMemoryPlaceholders(step, memory) {
-  if (step.action !== 'ai_task') return step;
-  return {
-    ...step,
-    objective: substitutePlaceholders(step.objective || '', memory),
-    expected_result: step.expected_result
-      ? substitutePlaceholders(step.expected_result, memory)
-      : step.expected_result,
-  };
-}
-
 /** Rejoue le parcours enregistré, en signalant chaque étape au client. */
-async function replay(ws, page, ticket, files, signal) {
+async function replay(ws, page, ticket, files, outputs, signal) {
   let plan;
   try {
     plan = expand(ticket.steps || [], ticket.variables || {});
@@ -315,7 +302,7 @@ async function replay(ws, page, ticket, files, signal) {
     // montrer le texte tel qu'exécuté, pas les `{{nom}}` encore littéraux —
     // sinon la personne verrait « {{maire}} » dans son propre journal alors
     // que l'IA a bien reçu la vraie valeur mémorisée.
-    const step = resolveMemoryPlaceholders(plan[i], memory);
+    const step = substituteTexts(plan[i], memory);
     send(ws, { type: 'progress', index: i + 1, total: plan.length, label: describe(step) });
     try {
       if (step.action === 'ai_task') {
@@ -337,6 +324,12 @@ async function replay(ws, page, ticket, files, signal) {
         memory[step.save_as] = value;
         send(ws, { type: 'result', name: step.save_as, value });
         if (!value) send(ws, { type: 'note', index: i + 1, note: 'aucune valeur trouvée sur cet élément' });
+      } else if (step.action === 'write_file') {
+        await outputs.writeWithAi(page, step, { ...memory, ...step.bound }, {
+          runId: ticket.run_id, report: (payload) => send(ws, payload), signal, state: model,
+        });
+      } else if (step.action === 'add_row') {
+        outputs.addRow(step, { ...memory, ...step.bound });
       } else {
         // runStep renvoie une note quand il a dû s'écarter du chemin nominal
         // (saisie frappe par frappe, liste masquée forcée…) : on la remonte
@@ -361,6 +354,7 @@ async function replay(ws, page, ticket, files, signal) {
     }
   }
 
+  await outputs.flush();
   // La fin n'est annoncée qu'une fois les téléchargements écrits : sinon le
   // client afficherait « terminé » avec une liste de fichiers incomplète.
   await settleDownloads(ws, files.pending,
@@ -405,6 +399,7 @@ export async function runSession(ws, ticket, { guard = createGuard() } = {}) {
   let browser = null;
   let cdp = null;
   const files = new RunFiles(path.join(DOWNLOAD_ROOT, String(ticket.run_id)), (payload) => send(ws, payload));
+  const outputs = new RunOutputs(files);
   const steps = [];
   // Rempli par setup() au fil de l'eau : si l'initialisation dépasse son délai,
   // le proxy et le navigateur déjà lancés sont quand même fermés.
@@ -444,7 +439,7 @@ export async function runSession(ws, ticket, { guard = createGuard() } = {}) {
       ws.once('close', () => stopped.abort());
       ws.once('robotlab:stop', () => stopped.abort());
       await Promise.race([
-        replay(ws, page, ticket, files, stopped.signal),
+        replay(ws, page, ticket, files, outputs, stopped.signal),
         new Promise((resolve) => {
           ws.once('close', resolve);
           ws.once('robotlab:stop', resolve);
@@ -460,6 +455,7 @@ export async function runSession(ws, ticket, { guard = createGuard() } = {}) {
     send(ws, { type: 'error', message: String(err.message || err) });
   } finally {
     live.ai?.abort();
+    await outputs.flush();
     // Un arrêt manuel ou un échec peut survenir pendant l'écriture d'un
     // fichier : fermer le navigateur là tronquerait le téléchargement sans que
     // rien ne le signale. On laisse les écritures déjà démarrées se terminer

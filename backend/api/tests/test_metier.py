@@ -306,7 +306,8 @@ class ValidateurEtapesTests(CasRobot):
             self.assertNotIn('context', [f['name'] for f in a['fields']])
         # Une action à sélecteur ne s'ajoute pas à la main (ce serait inventer un sélecteur).
         self.assertEqual({n for n, a in actions.items() if a['addable']},
-                         {'goto', 'scroll', 'ai_task', 'loop_start', 'loop_end', 'dialog'})
+                         {'goto', 'scroll', 'ai_task', 'write_file', 'add_row', 'loop_start', 'loop_end',
+                          'dialog'})
         requis = {f['name'] for f in actions['press']['fields'] if f['required']}
         self.assertEqual(requis, {'selector', 'key'})
 

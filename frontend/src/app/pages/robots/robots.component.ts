@@ -114,7 +114,7 @@ export class RobotsComponent implements OnInit {
   }
 
   usesAi(robot: Robot): boolean {
-    return robot.steps.some((step) => step.action === 'ai_task');
+    return robot.needs_ai;
   }
 
   duplicate(robot: Robot): void {

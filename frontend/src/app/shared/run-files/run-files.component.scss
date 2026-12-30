@@ -51,6 +51,7 @@ button {
   border-radius: var(--radius-sm);
   background: var(--bg);
   color: var(--text);
+  font-family: inherit;
   font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;

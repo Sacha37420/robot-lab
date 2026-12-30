@@ -30,6 +30,28 @@ CONTEXT_ACTIONS = {'click', 'fill', 'select', 'press', 'extract'}
 # Ce qu'une étape `extract` sait lire sur un élément (`engine/replay.js::readData`).
 EXTRACT_ATTRIBUTES = ('text', 'href', 'src', 'value')
 
+# Fichier écrit par l'IA (`write_file`) : format → libellé, dans l'ordre proposé.
+FILE_FORMATS = {
+    'md':   'Texte mis en forme (.md)',
+    'txt':  'Texte simple (.txt)',
+    'csv':  'Tableau, pour Excel ou LibreOffice (.csv)',
+    'json': 'Données structurées (.json)',
+}
+# Un tableau ou un document JSON ne se complète pas en ajoutant du texte à la fin.
+APPENDABLE_FORMATS = ('md', 'txt')
+MAX_COLUMNS = 30
+MAX_FILENAME = 200
+
+# Étapes qui appellent l'IA pendant une exécution.
+AI_ACTIONS = {'ai_task', 'write_file'}
+# Champs de texte libre où `{{nom}}` insère une donnée ou une variable de boucle. Même
+# liste que `TEXT_FIELDS` dans `engine/replay.js`.
+TEXT_FIELDS = {
+    'ai_task':    ('objective', 'expected_result'),
+    'write_file': ('instruction', 'filename'),
+    'add_row':    ('filename',),
+}
+
 # Nombre max de niveaux de contexte HTML par étape, et taille max d'un niveau.
 # Purement défensif : `engine/capture-script.js` capture déjà dans ces bornes,
 # ceci protège contre une valeur fantaisiste réintroduite via un PATCH manuel.
@@ -65,6 +87,11 @@ STEP_SCHEMA = {
     # LOIN dans le parcours puisse le relire via `{{ce_nom}}` — cf. section
     # « Mémoire inter-étapes ».
     'ai_task':    {'objective', 'expected_result', 'save_as'},
+    # L'IA écrit un fichier d'après la page affichée et les données déjà récupérées.
+    # `append` : dans une boucle, compléter le même fichier au lieu d'en créer un par tour.
+    'write_file': {'instruction', 'filename', 'format', 'append'},
+    # Sans IA : ajoute les données nommées dans `columns` comme une ligne d'un tableau.
+    'add_row':    {'filename', 'columns'},
     'loop_start': {'variable', 'values'},
     'loop_end':   set(),
 }
@@ -79,6 +106,8 @@ REQUIRED_FIELDS = {
     'scroll':     set(),
     'dialog':     {'accept'},
     'ai_task':    {'objective'},
+    'write_file': {'instruction', 'filename', 'format'},
+    'add_row':    {'filename', 'columns'},
     'loop_start': {'variable'},
     'loop_end':   set(),
 }
@@ -108,7 +137,15 @@ FIELD_TYPES = {
     'position':        'position',
     'save_as':         'string',
     'attribute':       'string',
+    'instruction':     'multiline',
+    'filename':        'string',
+    'format':          'choice',
+    'append':          'boolean',
+    'columns':         'string-list',
 }
+
+# Champs `choice` : valeur → libellé. La première est proposée d'office.
+FIELD_OPTIONS = {'format': FILE_FORMATS}
 
 FIELD_LABELS = {
     'url':             "Adresse à ouvrir",
@@ -129,6 +166,11 @@ FIELD_LABELS = {
     'position':        "Point d'impact du clic",
     'save_as':         'Mémoriser le résultat sous ce nom (réutilisable via {{nom}} plus loin)',
     'attribute':       "Donnée lue : text (texte), href (adresse du lien), src (adresse de l'image), value (valeur du champ)",
+    'instruction':     "Consigne donnée à l'IA (elle voit la page affichée et les données déjà récupérées)",
+    'filename':        'Nom du fichier',
+    'format':          'Format du fichier',
+    'append':          'Dans une boucle, compléter le même fichier à chaque tour',
+    'columns':         'Colonnes : noms des données récupérées',
 }
 
 ACTION_LABELS = {
@@ -141,6 +183,8 @@ ACTION_LABELS = {
     'scroll':     'Faire défiler la page',
     'dialog':     'Répondre à une boîte de dialogue',
     'ai_task':    "Confier une portion à l'IA",
+    'write_file': "Écrire un fichier avec l'IA",
+    'add_row':    'Ajouter une ligne à un tableau',
     'loop_start': 'Début de boucle',
     'loop_end':   'Fin de boucle',
 }
@@ -148,7 +192,9 @@ ACTION_LABELS = {
 # Actions que l'éditeur manuel propose d'ajouter. Les autres portent un
 # `selector` capturé sur le vrai site : les créer à la main revient à inventer
 # un sélecteur, exactement ce que `invented_selectors()` refuse à l'IA.
-ADDABLE_ACTIONS = ('goto', 'scroll', 'ai_task', 'loop_start', 'loop_end', 'dialog')
+ADDABLE_ACTIONS = (
+    'goto', 'scroll', 'ai_task', 'write_file', 'add_row', 'loop_start', 'loop_end', 'dialog',
+)
 
 # Champs gérés par le système, jamais par une personne : ne figurent pas dans
 # le vocabulaire servi à l'éditeur manuel (`context` est capturé à
@@ -170,8 +216,13 @@ def schema_payload():
                         'label': FIELD_LABELS[name],
                         'type': FIELD_TYPES[name],
                         'required': name in REQUIRED_FIELDS[action],
+                        **({'options': [
+                            {'value': value, 'label': label}
+                            for value, label in FIELD_OPTIONS[name].items()
+                        ]} if name in FIELD_OPTIONS else {}),
                     }
-                    for name in sorted(STEP_SCHEMA[action])
+                    # Les champs obligatoires d'abord.
+                    for name in sorted(STEP_SCHEMA[action], key=lambda n: (n not in REQUIRED_FIELDS[action], n))
                     if name not in INTERNAL_FIELDS
                 ],
             }
@@ -187,6 +238,7 @@ class StepError(ValueError):
 _TYPE_ATTENDU = {
     'string': 'un texte',
     'multiline': 'un texte',
+    'choice': 'un texte',
     'boolean': 'vrai ou faux (true/false)',
     'number': 'un nombre',
     'string-list': 'une liste de textes',
@@ -196,7 +248,7 @@ _TYPE_ATTENDU = {
 def _a_le_type(value, attendu) -> bool:
     """Type d'un champ selon FIELD_TYPES. `position` a son propre contrôle, plus
     bas (objet x/y/w/h) : il n'est pas vérifié ici."""
-    if attendu in ('string', 'multiline'):
+    if attendu in ('string', 'multiline', 'choice'):
         return isinstance(value, str)
     if attendu == 'boolean':
         return isinstance(value, bool)
@@ -331,6 +383,9 @@ def validate_steps(steps):
                 f"{', '.join(EXTRACT_ATTRIBUTES)}."
             )
 
+        if action in ('write_file', 'add_row'):
+            _validate_output(index, action, step)
+
         if action == 'loop_start':
             depth += 1
         elif action == 'loop_end':
@@ -342,6 +397,37 @@ def validate_steps(steps):
         raise StepError(f'{depth} boucle(s) ouverte(s) sans loop_end.')
 
     return steps
+
+
+def _validate_output(index, action, step):
+    """Étapes qui produisent un fichier. Le nom définitif est nettoyé par `engine/run-files.js`."""
+    where = f'Étape {index} ({ACTION_LABELS[action]})'
+    if not step['filename'].strip() or len(step['filename']) > MAX_FILENAME:
+        raise StepError(f'{where} : donnez un nom de fichier de {MAX_FILENAME} caractères au plus.')
+    if action == 'write_file':
+        if not step['instruction'].strip():
+            raise StepError(f"{where} : dites à l'IA ce qu'elle doit écrire.")
+        if step['format'] not in FILE_FORMATS:
+            raise StepError(f"{where} : le format doit valoir {', '.join(FILE_FORMATS)}.")
+        if step.get('append') and step['format'] not in APPENDABLE_FORMATS:
+            raise StepError(
+                f"{where} : seul un texte (.md ou .txt) peut être complété à chaque tour de boucle. "
+                f"Pour un tableau rempli ligne par ligne, utilisez « {ACTION_LABELS['add_row']} »."
+            )
+        return
+    columns = step['columns']
+    if not columns or len(columns) > MAX_COLUMNS or len(set(columns)) != len(columns):
+        raise StepError(f'{where} : donnez de 1 à {MAX_COLUMNS} colonnes, toutes différentes.')
+    if not all(NAME_PATTERN.match(name) for name in columns):
+        raise StepError(
+            f'{where} : une colonne est le nom exact d\'une donnée récupérée '
+            f'(lettres, chiffres, tiret bas).'
+        )
+
+
+def needs_ai(steps) -> bool:
+    """Lancer ce parcours demande-t-il l'IA ?"""
+    return any(isinstance(step, dict) and step.get('action') in AI_ACTIONS for step in steps or [])
 
 
 def strip_context(steps):
@@ -393,17 +479,25 @@ def loop_issues(steps, variables=None):
                 f"Étape {index} : utilise la variable « {step['variable']} » alors "
                 f"qu'aucune boucle ouverte ne lui donne de valeur."
             )
-        elif action == 'ai_task':
-            # Un `{{nom}}` dans le texte d'une tâche IA suit la même règle
+        elif action in TEXT_FIELDS:
+            # Un `{{nom}}` dans un texte libre suit la même règle
             # qu'un `variable` orphelin : sans boucle englobante NI mémoire
             # déjà écrite sur ce nom, il reste littéral au lieu d'être résolu
             # — l'IA recevrait « {{commune}} » comme objectif au mot près.
-            text = f"{step.get('objective', '')} {step.get('expected_result', '')}"
+            text = ' '.join(str(step.get(field) or '') for field in TEXT_FIELDS[action])
             for name in VARIABLE_PLACEHOLDER.findall(text):
                 if name not in open_loops and name not in known_memory:
                     issues.append(
                         f"Étape {index} : référence « {{{{{name}}}}} » alors qu'aucune "
                         f"boucle ouverte ni mémoire d'étape précédente ne fournit cette valeur."
+                    )
+
+        if action == 'add_row':
+            for name in step.get('columns') or []:
+                if name not in open_loops and name not in known_memory:
+                    issues.append(
+                        f"Étape {index} : la colonne « {name} » resterait vide, aucune étape "
+                        f"précédente ne récupère de donnée sous ce nom."
                     )
 
         if action in ('ai_task', 'extract'):

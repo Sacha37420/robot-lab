@@ -31,6 +31,22 @@ export function substitutePlaceholders(text, bindings) {
   ));
 }
 
+// Champs de texte libre où `{{nom}}` est remplacé — même liste que `TEXT_FIELDS` de steps.py.
+const TEXT_FIELDS = {
+  ai_task: ['objective', 'expected_result'],
+  write_file: ['instruction', 'filename'],
+  add_row: ['filename'],
+};
+
+/** L'étape, `{{nom}}` remplacés dans ses textes libres. */
+export function substituteTexts(step, bindings) {
+  const out = { ...step };
+  for (const field of TEXT_FIELDS[step.action] ?? []) {
+    if (out[field]) out[field] = substitutePlaceholders(out[field], bindings);
+  }
+  return out;
+}
+
 /** Déplie les boucles en une liste plate d'étapes à exécuter, variables résolues. */
 export function expand(steps, variables) {
   const out = [];
@@ -78,18 +94,13 @@ export function expand(steps, variables) {
       if (step.variable && bindings[step.variable] !== undefined) {
         resolved.value = bindings[step.variable];
       }
-      // `ai_task` n'a pas de champ `variable` (son texte est libre, pas une
-      // valeur unique) : une variable de boucle s'y insère par `{{nom}}` dans
-      // `objective`/`expected_result`, résolu ici avec les mêmes `bindings`
-      // que `fill`/`select` — sans ça, une boucle autour d'un `ai_task` ne
-      // pouvait faire varier ni son objectif ni son critère de réussite d'un
-      // tour à l'autre.
-      if (step.action === 'ai_task') {
-        if (resolved.objective) resolved.objective = substitutePlaceholders(resolved.objective, bindings);
-        if (resolved.expected_result) {
-          resolved.expected_result = substitutePlaceholders(resolved.expected_result, bindings);
-        }
-      }
+      // Un texte libre n'a pas de champ `variable` : une variable de boucle s'y
+      // insère par `{{nom}}`, résolu ici avec les mêmes `bindings` que
+      // `fill`/`select` — sans ça, une boucle autour d'un `ai_task` ne pouvait
+      // faire varier ni son objectif ni son critère de réussite.
+      Object.assign(resolved, substituteTexts(step, bindings));
+      // Ces deux étapes utilisent aussi les variables de boucle comme des données.
+      if (step.action === 'write_file' || step.action === 'add_row') resolved.bound = bindings;
       out.push(resolved);
     }
   };
@@ -112,6 +123,8 @@ export function describe(step) {
     case 'scroll':  return `Faire défiler jusqu'à ${Math.round(step.y || 0)} px`;
     case 'dialog':  return `Boîte « ${step.message || '' } » : ${step.accept ? 'Accepter' : 'Refuser'}`;
     case 'ai_task': return `Tâche IA : ${step.objective}`;
+    case 'write_file': return `Écrire « ${step.filename} » avec l'IA`;
+    case 'add_row': return `Ajouter une ligne à « ${step.filename} »`;
     default:        return step.action;
   }
 }

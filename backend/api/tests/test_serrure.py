@@ -100,7 +100,7 @@ class InventaireTests(CasRobot):
             v.__name__ for v in self._vues()
             if AllowAny in v.permission_classes or not v.authentication_classes
         }
-        self.assertEqual(ouvertes, {'VerifyTicketView', 'AIStepView'})
+        self.assertEqual(ouvertes, {'VerifyTicketView', 'AIStepView', 'WriteFileView'})
 
     def test_toute_route_refuse_un_anonyme(self):
         routes = [
@@ -121,8 +121,9 @@ class InventaireTests(CasRobot):
         from api import urls
         # 10 depuis le retrait de `ai-config/<provider>/` (chantier « modal-ia »),
         # 11 avec `ai-status/` (modal-ia v7), 15 avec les partages (Lots 9 et 10),
-        # 16 avec `ai-runtime/` (Lot 12), 20 avec les résultats gardés (Lot 13).
-        self.assertEqual(len(urls.urlpatterns), 20)
+        # 16 avec `ai-runtime/` (Lot 12), 20 avec les résultats gardés (Lot 13),
+        # 21 avec les fichiers écrits par l'IA (Lot 14).
+        self.assertEqual(len(urls.urlpatterns), 21)
         self.assertEqual(len(urls.router.registry), 1)
 
     def test_documentation_d_api_absente_hors_debug(self):
@@ -130,6 +131,6 @@ class InventaireTests(CasRobot):
             self.assertEqual(client('alice').get(route).status_code, 404, route)
 
     def test_les_vues_internes_n_acceptent_pas_un_jeton_a_la_place_de_la_cle(self):
-        for route in ('/api/internal/verify-ticket/', '/api/internal/ai-step/'):
+        for route in ('/api/internal/verify-ticket/', '/api/internal/ai-step/', '/api/internal/write-file/'):
             with self.subTest(route):
                 self.assertEqual(self.alice.post(route, {'token': 'x'}, format='json').status_code, 403)

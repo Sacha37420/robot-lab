@@ -83,8 +83,8 @@ export class RunComponent implements OnInit, OnDestroy {
     this.api.getRobot(this.robotId).subscribe({
       next: (robot) => {
         this.robot.set(robot);
-        // Un parcours avec « tâche IA » se paie sur le compte d'IA de la personne.
-        this.needsAi.set(robot.steps.some(s => s.action === 'ai_task'));
+        // Un parcours qui fait appel à l'IA se paie sur le compte d'IA de la personne.
+        this.needsAi.set(robot.needs_ai);
         if (this.needsAi()) this.ai.watch();
         this.status.set('ready');
       },

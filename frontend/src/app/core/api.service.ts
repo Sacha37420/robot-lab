@@ -38,6 +38,12 @@ export interface RobotStep {
    *  le parcours puisse le relire via `{{nom}}`. */
   save_as?: string;
   values?: string[];
+  /** Fichier produit (`write_file`, `add_row`). */
+  filename?: string;
+  instruction?: string;
+  format?: string;
+  append?: boolean;
+  columns?: string[];
   /** HTML capturé autour de l'élément à l'enregistrement, du plus étroit au
    *  plus large — contexte donné à l'assistant de modification, jamais
    *  éditable à la main (cf. INTERNAL_FIELDS côté backend). */
@@ -125,6 +131,8 @@ export interface Robot {
    *  (boucle sans valeur…). Vide quand tout va bien. */
   warnings: string[];
   last_run: LastRun | null;
+  /** Une étape au moins fait appel à l'IA pendant l'exécution. */
+  needs_ai: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -148,8 +156,10 @@ export interface ChatTurn {
 export interface StepFieldSchema {
   name: string;
   label: string;
-  type: 'string' | 'multiline' | 'boolean' | 'number' | 'string-list' | 'position';
+  type: 'string' | 'multiline' | 'boolean' | 'number' | 'string-list' | 'position' | 'choice';
   required: boolean;
+  /** Valeurs possibles d'un champ `choice` ; la première est proposée d'office. */
+  options?: { value: string; label: string }[];
 }
 
 export interface StepActionSchema {

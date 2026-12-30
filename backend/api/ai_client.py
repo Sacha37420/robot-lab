@@ -23,6 +23,13 @@ import json
 
 from . import lab_ai
 
+class Truncated(lab_ai.LabAIError):
+    """Réponse coupée : le modèle a atteint `max_tokens`."""
+
+    def __init__(self):
+        super().__init__('bad_response')
+
+
 # Un parcours proposé par l'assistant peut être long ; une action du pilote est courte.
 MAX_TOKENS = 4096
 
@@ -57,7 +64,8 @@ def _conforme(data, schema) -> bool:
     return True
 
 
-def complete_json(system, message, schema, history=None, *, user_token=None, on_behalf_of=None):
+def complete_json(system, message, schema, history=None, *, user_token=None, on_behalf_of=None,
+                  max_tokens=MAX_TOKENS):
     """Appelle le modèle `chat` de l'app et renvoie l'objet JSON rendu, déjà contrôlé.
 
     `history` : tours précédents ([{role, content}]), bornés et validés par
@@ -76,14 +84,14 @@ def complete_json(system, message, schema, history=None, *, user_token=None, on_
             'type': 'json_schema',
             'json_schema': {'name': 'reponse', 'schema': schema},
         },
-        max_tokens=MAX_TOKENS,
+        max_tokens=max_tokens,
         temperature=0,
         user_token=user_token,
         on_behalf_of=on_behalf_of,
     )
     # Tronquée : le JSON est incomplet, inutile d'essayer de le lire.
     if reponse['finish_reason'] == 'length':
-        raise lab_ai.LabAIError('bad_response')
+        raise Truncated()
     try:
         data = json.loads(reponse['content'] or '')
     except (TypeError, ValueError):
