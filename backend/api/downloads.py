@@ -1,6 +1,8 @@
-"""Accès aux fichiers téléchargés par un robot pendant une exécution.
+"""Accès aux fichiers rapportés par un robot pendant une exécution.
 
-Les fichiers sont écrits par `engine/` dans `<ROOT>/<run_id>/` et lus ici. Le nom
+Les fichiers sont écrits par `engine/` dans `<ROOT>/<run_id>/` et lus ici, puis rangés dans
+`storage` (`api/results.py`). Un fichier en cours d'écriture s'appelle `.partiel-…`
+(`engine/run-files.js`) : il n'est ni listé ni servi. Le nom
 du fichier vient donc d'un site tiers, via le robot : il est **hostile par
 construction** et ne doit jamais être concaténé naïvement à un chemin.
 `resolve_download()` est le seul point d'accès, et il refuse tout chemin qui
@@ -9,6 +11,8 @@ sortirait du dossier du run (`..`, chemin absolu, lien symbolique).
 from pathlib import Path
 
 from django.conf import settings
+
+PARTIAL_PREFIX = '.partiel-'
 
 
 def run_dir(run_id) -> Path:
@@ -42,10 +46,12 @@ def resolve_download(run_id, name) -> Path | None:
     malveillant via le nom du fichier téléchargé.
     """
     directory = run_dir(run_id)
+    if name.startswith(PARTIAL_PREFIX):
+        return None
     try:
         resolved_dir = directory.resolve(strict=True)
         candidate = (directory / name).resolve(strict=True)
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):   # ValueError : octet nul dans le nom
         return None
 
     if not candidate.is_file():

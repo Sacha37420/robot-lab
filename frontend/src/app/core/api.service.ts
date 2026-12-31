@@ -38,6 +38,12 @@ export interface RobotStep {
    *  le parcours puisse le relire via `{{nom}}`. */
   save_as?: string;
   values?: string[];
+  /** Fichier produit (`write_file`, `add_row`). */
+  filename?: string;
+  instruction?: string;
+  format?: string;
+  append?: boolean;
+  columns?: string[];
   /** HTML capturé autour de l'élément à l'enregistrement, du plus étroit au
    *  plus large — contexte donné à l'assistant de modification, jamais
    *  éditable à la main (cf. INTERNAL_FIELDS côté backend). */
@@ -66,6 +72,39 @@ export interface LastRun {
   error_message: string;
 }
 
+/** D'où vient un fichier : du site, de l'IA, ou du tableau des données récupérées ;
+ *  vide quand on ne le sait plus. */
+export type FileOrigin = 'site' | 'ai' | 'table' | '';
+
+/** Fichier gardé dans l'espace Storage de la personne qui a lancé le robot. */
+export interface RunFile {
+  id: number;
+  name: string;
+  path: string;
+  size: number;
+  origin: FileOrigin;
+}
+
+/** Fichier rapporté par le robot, pas encore rangé dans Storage. */
+export interface PendingFile {
+  name: string;
+  size: number;
+  origin?: FileOrigin;
+}
+
+export interface Run {
+  id: number;
+  robot_id: number;
+  robot_name: string;
+  status: 'running' | LastRun['status'];
+  status_display: string;
+  error_message: string;
+  created_at: string;
+  finished_at: string | null;
+  files: RunFile[];
+  pending: PendingFile[];
+}
+
 /** Ce que la personne connectée peut faire du robot : tout s'il est à elle, sinon le
  *  lancer — invitée par son propriétaire (`shared`) ou ouvert à tout le lab (`lab`). */
 export type RobotAccess = 'owner' | 'shared' | 'lab';
@@ -92,6 +131,8 @@ export interface Robot {
    *  (boucle sans valeur…). Vide quand tout va bien. */
   warnings: string[];
   last_run: LastRun | null;
+  /** Une étape au moins fait appel à l'IA pendant l'exécution. */
+  needs_ai: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -115,8 +156,10 @@ export interface ChatTurn {
 export interface StepFieldSchema {
   name: string;
   label: string;
-  type: 'string' | 'multiline' | 'boolean' | 'number' | 'string-list' | 'position';
+  type: 'string' | 'multiline' | 'boolean' | 'number' | 'string-list' | 'position' | 'choice';
   required: boolean;
+  /** Valeurs possibles d'un champ `choice` ; la première est proposée d'office. */
+  options?: { value: string; label: string }[];
 }
 
 export interface StepActionSchema {
@@ -211,7 +254,29 @@ export class ApiService {
     );
   }
 
-  /** Récupère un fichier téléchargé par le robot. Le serveur le supprime ensuite. */
+  /** Mes exécutions, les plus récentes d'abord ; `before` : celles d'avant. */
+  getRuns(before?: number): Observable<{ runs: Run[]; more: boolean }> {
+    return this.http.get<{ runs: Run[]; more: boolean }>(
+      `${this.base}/api/runs/`, { params: before ? { before } : {} },
+    );
+  }
+
+  /** Range dans Storage un fichier que le robot vient de rapporter. */
+  keepFile(runId: number, file: PendingFile): Observable<RunFile> {
+    return this.http.post<RunFile>(
+      `${this.base}/api/runs/${runId}/files/`, { name: file.name, origin: file.origin ?? '' },
+    );
+  }
+
+  fetchFile(id: number): Observable<Blob> {
+    return this.http.get(`${this.base}/api/run-files/${id}/content/`, { responseType: 'blob' });
+  }
+
+  deleteFile(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.base}/api/run-files/${id}/`);
+  }
+
+  /** Récupère un fichier qui n'a pas pu être rangé. Le serveur le supprime ensuite. */
   fetchDownload(runId: number, name: string): Observable<Blob> {
     return this.http.get(
       `${this.base}/api/runs/${runId}/downloads/${encodeURIComponent(name)}/`,

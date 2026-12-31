@@ -4,21 +4,10 @@
 //
 // « Internet » = un site de test sur 127.0.0.2, nommé site.test par le DNS simulé.
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import { after, afterEach, before, test } from 'node:test';
-import { createGuard, isForbiddenAddress } from '../url-guard.js';
+import { IP, client, guard, runSession } from './session-utils.js';
 
-let runSession = null;
-try { ({ runSession } = await import('../session.js')); } catch (err) {
-  if (err.code !== 'ERR_MODULE_NOT_FOUND' || !/playwright/.test(err.message)) throw err;
-}
-
-const IP = '127.0.0.2';
-const guard = createGuard({
-  lookup: async () => [{ address: IP, family: 4 }],
-  isForbidden: (ip) => (ip === IP ? false : isForbiddenAddress(ip)),
-});
 const LOGO = '<header><a href="/"><img src="/img/logo.svg" alt="Accueil" width="80" height="30"></a></header>';
 const PAGES = {
   '/': `${LOGO}<nav><a href="/">Accueil</a> <a href="/tarifs">Tarifs</a></nav>
@@ -70,32 +59,6 @@ const find = (page, test) => {
 };
 const does = (tool, args) => ({ tool, args });
 const finish = (result = 'fait') => does('finish', { result });
-
-/** Client WebSocket simulé : garde tout ce que la session envoie et sait l'attendre. */
-function client() {
-  const ws = new EventEmitter();
-  const all = [];
-  let from = 0;
-  return Object.assign(ws, {
-    OPEN: 1, readyState: 1, all,
-    send(raw) { const m = JSON.parse(raw); if (m.type !== 'frame') { all.push(m); ws.emit('sent'); } },
-    close() { ws.readyState = 3; ws.emit('closed'); },
-    say(m) { ws.emit('message', JSON.stringify(m)); },
-    async until(match) {
-      for (;;) {
-        for (; from < all.length; from++) if (match(all[from])) return all[from++];
-        await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error(`rien reçu ; messages : ${JSON.stringify(all)}`)), 25000);
-          ws.once('sent', () => { clearTimeout(timer); resolve(); });
-        });
-      }
-    },
-    async ask(text) {
-      ws.say({ type: 'ai_request', text });
-      return ws.until((m) => m.type === 'ai_status' && m.state !== 'running');
-    },
-  });
-}
 
 /** Ouvre un enregistrement, joue `scenario`, rend le parcours final. */
 async function record(path, scenario) {

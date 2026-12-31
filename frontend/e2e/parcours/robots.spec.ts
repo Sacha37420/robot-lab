@@ -171,3 +171,49 @@ test('je ne perds pas un parcours en cours de modification, et je peux supprimer
   await expect(carte(page, nom)).toHaveCount(0);
   garde.verifier();
 });
+
+test("je fais écrire un fichier et remplir un tableau, et l'exécution est dans Résultats", async ({ page }) => {
+  const garde = surveiller(page);
+  const api = await ouvrirAvecApi(page, 'robots');
+  const nom = unique('Fichiers');
+  const robot = await creer(api, '/api/robots/', { name: nom, description: '', start_url: DEPART });
+  const pose = await api('PATCH', `/api/robots/${robot.id}/`, {
+    steps: [{ action: 'extract', selector: 'h1', attribute: 'text', save_as: 'titre' }],
+  });
+  expect(pose.status, JSON.stringify(pose.corps)).toBe(200);
+
+  await ouvrir(page, `robots/${robot.id}/modifier`);
+  await ajouterEtape(page, 'Ajouter une ligne à un tableau');
+  await page.getByLabel('Nom du fichier').fill('titres');
+  await page.locator('.data-names').getByRole('button', { name: 'titre' }).click();
+  // Placée avant la donnée qu'elle utilise, la colonne resterait vide : l'app le dit.
+  await page.getByRole('button', { name: "Monter l'étape 2" }).click();
+  await enregistrer(page).click();
+  const avertissement = page.getByText('la colonne « titre » resterait vide');
+  await expect(avertissement).toBeVisible();
+  await page.getByRole('button', { name: "Descendre l'étape 1" }).click();
+  await enregistrer(page).click();
+  await expect(avertissement).toHaveCount(0);
+
+  // Sans IA dans le parcours, le robot se lance tout de suite ; il s'arrête sur l'adresse introuvable.
+  await ouvrir(page, `robots/${robot.id}/lancer`);
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith('/result/') && r.ok(), { timeout: 25_000 }),
+    page.getByRole('button', { name: 'Lancer le robot' }).click(),
+  ]);
+  await page.getByRole('link', { name: 'Résultats' }).first().click();
+  const execution = page.locator('article').filter({ has: page.getByRole('heading', { name: nom, exact: true }) });
+  await expect(execution).toContainText('Aucun fichier.');
+  await expect(execution).toContainText('URL de départ refusée');
+
+  await ouvrir(page, `robots/${robot.id}/modifier`);
+  await ajouterEtape(page, "Écrire un fichier avec l'IA");
+  await page.getByLabel(/^Consigne donnée à l'IA/).fill('Résume la page');
+  await page.getByLabel('Nom du fichier').fill('resume');
+  await page.getByLabel('Format du fichier').selectOption({ label: 'Texte simple (.txt)' });
+  await enregistrer(page).click();
+  await expect(page.getByText('Enregistré.', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(etapes(page).nth(2)).toHaveText('Écrire « resume » : Résume la page');
+  garde.verifier();
+});

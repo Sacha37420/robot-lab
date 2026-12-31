@@ -140,6 +140,19 @@
                         </label>
                       }
 
+                      @case ('choice') {
+                        <label class="field">
+                          <span>{{ field.label }}{{ field.required ? ' *' : '' }}</span>
+                          <select (change)="setText(step, field, $any($event.target).value)">
+                            @for (option of field.options; track option.value) {
+                              <option [value]="option.value" [selected]="text(step, field.name) === option.value">
+                                {{ option.label }}
+                              </option>
+                            }
+                          </select>
+                        </label>
+                      }
+
                       @case ('multiline') {
                         <label class="field">
                           <span>{{ field.label }}{{ field.required ? ' *' : '' }}</span>
@@ -207,6 +220,33 @@
                       }
                     }
                   }
+
+                  @if (usesData(step)) {
+                    @if (dataAt($index); as names) {
+                      @if (names.length === 0) {
+                        <p class="hint">
+                          Aucune donnée n'est récupérée avant cette étape. Pour en récupérer une,
+                          demandez-le à l'IA pendant l'enregistrement du parcours.
+                        </p>
+                      } @else if (step.action === 'add_row') {
+                        <div class="data-names">
+                          <span class="hint">Ajouter une colonne :</span>
+                          @for (name of names; track name) {
+                            @if (!step.columns?.includes(name)) {
+                              <button type="button" class="btn-secondary" (click)="addColumn(step, name)">
+                                {{ name }}
+                              </button>
+                            }
+                          }
+                        </div>
+                      } @else {
+                        <p class="hint">
+                          Données déjà récupérées ici : {{ names.join(', ') }}. Pour en placer une dans
+                          le texte, écrivez son nom entre doubles accolades.
+                        </p>
+                      }
+                    }
+                  }
                 </div>
               }
             </li>
@@ -223,6 +263,19 @@
               }
             </select>
           </label>
+          @if (steps.length > 0) {
+            <label class="field-inline">
+              <span>À quel endroit</span>
+              <select [ngModel]="insertAt" (ngModelChange)="insertAt = $event">
+                <option [ngValue]="null">À la fin du parcours</option>
+                @for (step of steps; track $index) {
+                  <option [ngValue]="$index + 1">
+                    Après l'étape {{ $index + 1 }} — {{ actionLabel(step.action) }}
+                  </option>
+                }
+              </select>
+            </label>
+          }
           <em class="hint">
             Les étapes qui visent un élément précis (clic, saisie, liste déroulante) ne
             s'ajoutent pas à la main : leur sélecteur doit venir d'un enregistrement.

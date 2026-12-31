@@ -90,6 +90,7 @@ export class EditComponent implements OnInit {
     this.variableDrafts = this.buildVariableDrafts(robot.variables ?? {}, this.steps);
     this.fromAssistant.set(false);
     this.openIndex.set(null);
+    this.insertAt = null;
   }
 
   /** Toute variable sur laquelle une boucle porte doit être éditable, même sans
@@ -197,11 +198,15 @@ export class EditComponent implements OnInit {
   }
 
   remove(index: number): void {
+    this.insertAt = null;
     this.steps = this.steps.filter((_, i) => i !== index);
     this.variableDrafts = this.buildVariableDrafts(this.currentVariables(), this.steps);
     this.openIndex.set(null);
     this.saved.set(false);
   }
+
+  /** Où insérer la prochaine étape ajoutée ; `null` : à la fin. */
+  insertAt: number | null = null;
 
   addable(): StepActionSchema[] {
     return this.schema().filter((action) => action.addable);
@@ -209,8 +214,15 @@ export class EditComponent implements OnInit {
 
   add(action: string): void {
     if (!action) return;
-    this.steps = [...this.steps, { action }];
-    this.openIndex.set(this.steps.length - 1);
+    const step: RobotStep = { action };
+    for (const field of this.fieldsFor(step)) {
+      if (field.required && field.options?.length) fields(step)[field.name] = field.options[0].value;
+    }
+    const at = Math.min(this.insertAt ?? this.steps.length, this.steps.length);
+    this.steps = [...this.steps.slice(0, at), step, ...this.steps.slice(at)];
+    // Un second ajout se place à la suite du premier.
+    if (this.insertAt !== null) this.insertAt = at + 1;
+    this.openIndex.set(at);
     this.saved.set(false);
   }
 
@@ -222,6 +234,27 @@ export class EditComponent implements OnInit {
         .filter((step) => step.action === 'loop_start' && step.variable)
         .map((step) => step.variable as string),
     )];
+  }
+
+  /** Données utilisables à cette étape : récupérées avant elle, ou variables de la boucle en cours. */
+  dataAt(index: number): string[] {
+    const known: string[] = [];
+    const loops: string[] = [];
+    for (const step of this.steps.slice(0, index)) {
+      if (step.action === 'loop_start') loops.push(step.variable ?? '');
+      else if (step.action === 'loop_end') loops.pop();
+      else if (step.save_as) known.push(step.save_as);
+    }
+    return [...new Set([...loops, ...known])].filter((name) => name);
+  }
+
+  usesData(step: RobotStep): boolean {
+    return ['ai_task', 'write_file', 'add_row'].includes(step.action);
+  }
+
+  addColumn(step: RobotStep, name: string): void {
+    step.columns = [...(step.columns ?? []), name];
+    this.saved.set(false);
   }
 
   // ── Champs d'une étape, d'après le vocabulaire servi par le backend ────
@@ -313,6 +346,8 @@ export class EditComponent implements OnInit {
       case 'dialog':     return `Boîte « ${step.message ?? ''} » : ${step.accept ? 'Accepter' : 'Refuser'}`;
       case 'ai_task':    return `Tâche IA : ${step.objective}`
         + (step.save_as ? ` (mémorisé sous « ${step.save_as} »)` : '');
+      case 'write_file': return `Écrire « ${step.filename ?? ''} » : ${step.instruction ?? ''}`;
+      case 'add_row':    return `Ajouter à « ${step.filename ?? ''} » : ${(step.columns ?? []).join(', ')}`;
       case 'loop_start': return `Début de boucle sur « ${step.variable} »`;
       case 'loop_end':   return 'Fin de boucle';
       default:           return step.action;

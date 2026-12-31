@@ -220,8 +220,10 @@ app-assistant-chat {
   align-items: center;
   gap: var(--space-3);
   font-size: var(--text-sm);
+  flex-wrap: wrap;
 
   span { font-weight: 600; color: var(--text-mute); }
+  select { max-width: 100%; min-height: 44px; }
 }
 
 .check {
@@ -233,6 +235,13 @@ app-assistant-chat {
 }
 
 textarea { resize: vertical; }
+
+.data-names {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
 
 .link-btn {
   border: none;

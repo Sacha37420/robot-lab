@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { HomeComponent } from './pages/home/home.component';
+import { ResultsComponent } from './pages/results/results.component';
 import { RobotsComponent } from './pages/robots/robots.component';
 import { RecordComponent } from './pages/robots/record/record.component';
 import { EditComponent } from './pages/robots/edit/edit.component';
@@ -8,6 +9,7 @@ import { RunComponent } from './pages/robots/run/run.component';
 export const routes: Routes = [
   { path: '',                       component: HomeComponent, pathMatch: 'full' },
   { path: 'robots',                 component: RobotsComponent },
+  { path: 'resultats',              component: ResultsComponent },
   { path: 'robots/:id/enregistrer', component: RecordComponent },
   // Le brouillon de l'éditeur n'existe que dans la page : en sortir sans
   // l'enregistrer le perd (et « Lancer un test » jouerait l'ancienne version).

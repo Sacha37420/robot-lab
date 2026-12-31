@@ -18,6 +18,8 @@ import net from 'node:net';
 import { TUNNEL_SCHEMES } from './url-guard.js';
 
 const CONNECT_TIMEOUT_MS = 15000;
+// Silence toléré une fois connecté : un export préparé à la demande peut tarder.
+const IDLE_TIMEOUT_MS = 180000;
 const HOP_BY_HOP = new Set([
   'proxy-connection', 'proxy-authorization', 'proxy-authenticate', 'keep-alive',
   'connection', 'te', 'trailer', 'transfer-encoding', 'upgrade',
@@ -90,6 +92,7 @@ export async function startEgressProxy({ guard, onBlocked = () => {} }) {
       res.writeHead(up.statusCode, up.statusMessage, out);
       up.pipe(res);
     });
+    upstream.on('socket', (s) => s.once('connect', () => upstream.setTimeout(IDLE_TIMEOUT_MS)));
     upstream.on('timeout', () => upstream.destroy(new Error('délai dépassé')));
     upstream.on('error', () => {
       if (!res.headersSent) { res.writeHead(502, { Connection: 'close' }); res.end(); }

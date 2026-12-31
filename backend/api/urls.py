@@ -3,10 +3,11 @@ from rest_framework.routers import DefaultRouter
 
 from . import lab_ai
 from .ai_runtime import runtime_view
+from .results import RunFileContentView, RunFileView, RunKeepFileView, RunListView
 from .views import (
     AIStepView, AssistantView, DuplicateRobotView, MeView, RecordingTicketView,
     RobotSharingView, RobotShareView, RobotViewSet, RunDownloadListView, RunDownloadView,
-    RunResultView, RunTicketView, StepSchemaView, VerifyTicketView,
+    RunResultView, RunTicketView, StepSchemaView, VerifyTicketView, WriteFileView,
 )
 
 router = DefaultRouter()
@@ -29,6 +30,10 @@ urlpatterns = [
     path('robots/<int:pk>/run-ticket/', RunTicketView.as_view()),
     path('robots/<int:pk>/runs/<int:run_id>/result/', RunResultView.as_view()),
     path('robots/<int:pk>/assistant/', AssistantView.as_view()),
+    path('runs/', RunListView.as_view()),
+    path('runs/<int:run_id>/files/', RunKeepFileView.as_view()),
+    path('run-files/<int:file_id>/', RunFileView.as_view()),
+    path('run-files/<int:file_id>/content/', RunFileContentView.as_view()),
     path('runs/<int:run_id>/downloads/', RunDownloadListView.as_view()),
     # <path:> et non <str:> : un nom de fichier venu d'un site tiers peut
     # contenir n'importe quoi. Le contrôle de périmètre est fait par
@@ -36,5 +41,6 @@ urlpatterns = [
     path('runs/<int:run_id>/downloads/<path:name>/', RunDownloadView.as_view()),
     path('internal/verify-ticket/', VerifyTicketView.as_view()),
     path('internal/ai-step/', AIStepView.as_view()),
+    path('internal/write-file/', WriteFileView.as_view()),
     path('', include(router.urls)),
 ]

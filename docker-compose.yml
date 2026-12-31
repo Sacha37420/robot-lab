@@ -9,8 +9,8 @@ networks:
     name: dev-net
 
 volumes:
-  # Fichiers téléchargés par les robots : `engine` y écrit, `backend` les sert
-  # puis les supprime. Volume NON externe à dessein — son contenu est transitoire
+  # Passage des fichiers rapportés par les robots : `engine` y écrit, `backend` les
+  # range dans Storage (ou les remet) puis les supprime. Volume NON externe à dessein — son contenu est transitoire
   # et `clean2.sh` peut le vider sans rien perdre d'important (à l'inverse des
   # volumes média d'app, cf. CLAUDE.md). Le stockage utilisateur persistant reste
   # du ressort de l'app `storage`, pas d'ici.

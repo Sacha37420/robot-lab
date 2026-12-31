@@ -114,7 +114,7 @@ export class RobotsComponent implements OnInit {
   }
 
   usesAi(robot: Robot): boolean {
-    return robot.steps.some((step) => step.action === 'ai_task');
+    return robot.needs_ai;
   }
 
   duplicate(robot: Robot): void {
@@ -135,7 +135,8 @@ export class RobotsComponent implements OnInit {
   }
 
   remove(robot: Robot): void {
-    if (!confirm(`Supprimer le robot « ${robot.name} » ?`
+    if (!confirm(`Supprimer le robot « ${robot.name} » ? Son historique disparaît de « Résultats » ;`
+      + ' les fichiers déjà gardés restent dans Storage.'
       + (robot.visibility === 'lab' || robot.share_count
         ? ' Les personnes avec qui il est partagé ne pourront plus le lancer.' : ''),
     )) return;

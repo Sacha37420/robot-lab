@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from .access import is_owner, normalise_email
 from .models import Robot, RobotShare
-from .steps import StepError, loop_issues, strip_context, validate_steps
+from .steps import StepError, loop_issues, needs_ai, strip_context, validate_steps
 from .url_policy import raison_refus
 
 
@@ -23,6 +23,7 @@ class RobotSerializer(serializers.ModelSerializer):
     # steps × variables, qui change à chaque modification de l'un ou l'autre.
     warnings = serializers.SerializerMethodField()
     last_run = serializers.SerializerMethodField()
+    needs_ai = serializers.SerializerMethodField()
     # Ce que la personne connectée peut en faire : 'owner', 'shared' (invitée) ou 'lab'.
     access = serializers.SerializerMethodField()
     share_count = serializers.SerializerMethodField()
@@ -31,7 +32,7 @@ class RobotSerializer(serializers.ModelSerializer):
         model = Robot
         fields = [
             'id', 'name', 'description', 'start_url', 'steps', 'variables',
-            'warnings', 'last_run', 'access', 'owner_name', 'visibility', 'share_count',
+            'warnings', 'last_run', 'needs_ai', 'access', 'owner_name', 'visibility', 'share_count',
             'created_at', 'updated_at',
         ]
         # `visibility` ne se change que par /sharing/, réservé au propriétaire.
@@ -66,6 +67,9 @@ class RobotSerializer(serializers.ModelSerializer):
 
     def get_warnings(self, obj) -> list:
         return loop_issues(obj.steps, obj.variables)
+
+    def get_needs_ai(self, obj) -> bool:
+        return needs_ai(obj.steps)
 
     def get_last_run(self, obj):
         # Le journal reprend les valeurs saisies : chacun ne voit que ses propres tests.

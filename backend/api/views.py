@@ -13,7 +13,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import lab_ai, prompts
+from . import ai_writer, lab_ai, prompts
 from .access import (
     RobotPermission, check_editor, get_editable_robot, get_owned_robot, get_visible_robot,
     is_editor, is_owner, normalise_email, visible_robots,
@@ -26,8 +26,8 @@ from .models import RUN_STATUS_CHOICES, EngineTicket, Robot, RobotRun, RobotShar
 from .serializers import RobotSerializer, RobotShareSerializer
 from .url_policy import raison_refus
 from .steps import (
-    StepError, invented_selectors, last_run_summary, loop_issues, restore_context,
-    schema_payload, steps_for_prompt, strip_context, validate_steps,
+    FILE_FORMATS, StepError, invented_selectors, last_run_summary, loop_issues, needs_ai,
+    restore_context, schema_payload, steps_for_prompt, strip_context, validate_steps,
 )
 
 
@@ -211,11 +211,10 @@ class RunTicketView(APIView):
         if refus:
             return refus
 
-        # Une étape « tâche IA » échouerait au milieu du parcours si l'IA de
+        # Une étape confiée à l'IA échouerait au milieu du parcours si l'IA de
         # l'app n'est pas activée pour cette personne : le dire au lancement.
         # `status` ne fait que demander la clé à oauth-hub, sans appeler le modèle.
-        needs_ai = any(step.get('action') == 'ai_task' for step in robot.steps)
-        if needs_ai:
+        if needs_ai(robot.steps):
             try:
                 etat = lab_ai.status(user_token=request.auth)
             except lab_ai.LabAIError as exc:
@@ -356,6 +355,29 @@ class VerifyTicketView(APIView):
         })
 
 
+def _session_en_cours(request, recording=False):
+    """Exécution (`run_id`) ou enregistrement (`record_id`) désigné par `engine/`, s'il est
+    encore ouvert et si l'on sait qui paie. Rend `(session, None)` ou `(None, réponse)`."""
+    champ = 'record_id' if recording else 'run_id'
+    ref = request.data.get(champ)
+    if isinstance(ref, bool) or not re.fullmatch(r'[0-9]{1,18}', str(ref)):
+        return None, Response({'detail': f'{champ} invalide.'}, status=400)
+    # Une exécution ou un enregistrement terminé ne pilote plus rien : sans ce
+    # contrôle, quiconque détient la clé du moteur pouvait faire facturer l'IA
+    # de n'importe quel utilisateur en citant une ancienne session.
+    if recording:
+        session = get_object_or_404(EngineTicket, pk=int(ref))
+        if not session.recording_open():
+            return None, Response({'detail': 'Cet enregistrement est terminé.'}, status=409)
+    else:
+        session = get_object_or_404(RobotRun, pk=int(ref))
+        if session.status != 'running':
+            return None, Response({'detail': 'Cette exécution est terminée.'}, status=409)
+    if not session.owner_sub:
+        return None, ai_error_response(lab_ai.LabAIError('not_ready'))
+    return session, None
+
+
 class AIStepView(APIView):
     """
     POST /api/internal/ai-step/ — appelé par `engine/` pendant une étape
@@ -389,23 +411,9 @@ class AIStepView(APIView):
             return Response({'detail': 'Clé invalide.'}, status=403)
 
         recording = 'record_id' in request.data
-        champ = 'record_id' if recording else 'run_id'
-        ref = request.data.get(champ)
-        if isinstance(ref, bool) or not re.fullmatch(r'[0-9]{1,18}', str(ref)):
-            return Response({'detail': f'{champ} invalide.'}, status=400)
-        # Une exécution ou un enregistrement terminé ne pilote plus rien : sans ce
-        # contrôle, quiconque détient la clé du moteur pouvait faire facturer l'IA
-        # de n'importe quel utilisateur en citant une ancienne session.
-        if recording:
-            session = get_object_or_404(EngineTicket, pk=int(ref))
-            if not session.recording_open():
-                return Response({'detail': 'Cet enregistrement est terminé.'}, status=409)
-        else:
-            session = get_object_or_404(RobotRun, pk=int(ref))
-            if session.status != 'running':
-                return Response({'detail': 'Cette exécution est terminée.'}, status=409)
-        if not session.owner_sub:
-            return ai_error_response(lab_ai.LabAIError('not_ready'))
+        session, refus = _session_en_cours(request, recording)
+        if refus:
+            return refus
 
         objective = (request.data.get('objective') or '').strip()
         if not objective:
@@ -433,6 +441,45 @@ class AIStepView(APIView):
             return ai_error_response(lab_ai.LabAIError('bad_response'), detail=str(exc))
 
         return Response(action)
+
+
+class WriteFileView(APIView):
+    """
+    POST /api/internal/write-file/ — appelé par `engine/` pour une étape `write_file` :
+    rend le contenu du fichier, que `engine/` écrit. Mêmes contrôles qu'`AIStepView`
+    (clé du moteur, exécution encore en cours, payé par la personne qui l'a lancée).
+
+    Body : {run_id, instruction, format, page: {title, url, text}, data?, previous?}
+    Réponse : {columns, rows} pour un CSV, {content} sinon. Erreurs de l'IA : comme
+    `AIStepView`.
+    """
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        if not _engine_key_ok(request):
+            return Response({'detail': 'Clé invalide.'}, status=403)
+        run, refus = _session_en_cours(request)
+        if refus:
+            return refus
+
+        body = request.data
+        instruction, file_format = body.get('instruction'), body.get('format')
+        page, data, previous = body.get('page'), body.get('data') or {}, body.get('previous') or ''
+        if (not isinstance(instruction, str) or not instruction.strip()
+                or not isinstance(file_format, str) or file_format not in FILE_FORMATS
+                or not isinstance(page, dict) or not isinstance(data, dict)
+                or not isinstance(previous, str)):
+            return Response({'detail': 'Demande de fichier invalide.'}, status=400)
+
+        try:
+            return Response(ai_writer.write(
+                instruction, file_format, page, data, previous, on_behalf_of=run.owner_sub))
+        except lab_ai.LabAIError as exc:
+            return ai_error_response(exc)
+        except ai_writer.WriteError as exc:
+            return ai_error_response(lab_ai.LabAIError('bad_response'), detail=str(exc))
 
 
 class RunDownloadListView(APIView):

@@ -4,7 +4,7 @@ Construit à partir de `steps.py` pour que le vocabulaire décrit à l'IA ne pui
 pas diverger de celui que le validateur accepte.
 """
 
-from .steps import EXTRACT_ATTRIBUTES
+from .steps import EXTRACT_ATTRIBUTES, FILE_FORMATS
 
 SYSTEM = """\
 Tu assistes une personne qui construit un robot de navigation web. Elle décrit \
@@ -122,6 +122,18 @@ déjà être pris par une variable de boucle ouverte à cet endroit du parcours 
 lequel des deux serait utilisé serait ambigu. Dans une boucle, `save_as` est réécrit à \
 chaque tour : une étape après la boucle ne voit que la dernière valeur mémorisée, pas \
 l'historique de toutes.
+- `write_file` — faire écrire un fichier par une IA à ce moment du parcours. Elle reçoit la \
+consigne, le texte de la page affichée et toutes les données déjà récupérées (`extract`, \
+`save_as`, variables de boucle). Champs, les trois premiers obligatoires : `instruction` (ce \
+que le fichier doit contenir), `filename` (son nom), `format` (`md`, `txt`, `csv` ou `json`), \
+`append` (`true`, pour `md` et `txt` seulement : dans une boucle, compléter le même fichier à \
+chaque tour au lieu d'en créer un par tour). `instruction` et `filename` acceptent `{{nom}}`. \
+Place-la là où la page utile est affichée.
+- `add_row` — ajouter une ligne à un tableau (fichier CSV), sans IA. Champs obligatoires : \
+`filename` (accepte `{{nom}}`) et `columns` (la liste des données à y mettre : noms donnés par \
+`save_as` plus haut, ou variables de la boucle en cours). Dans une boucle, une ligne par tour. \
+À préférer à `write_file` quand les données sont déjà récupérées : plus rapide, et rien n'est \
+interprété.
 - `loop_start` — début d'une boucle. Champs : `variable` (obligatoire — le nom de la \
 variable qui prend successivement chaque valeur), `values` (la liste des valeurs).
 - `loop_end` — fin de la boucle ouverte par le dernier `loop_start`.
@@ -141,7 +153,8 @@ parcours **inchangé** et explique dans `explanation` que la personne doit réen
 son parcours pour capturer cet élément. Un sélecteur inventé est rejeté \
 automatiquement : la proposition entière est perdue.
 - Tu peux en revanche ajouter librement ce qui ne dépend pas de la page : \
-`loop_start`/`loop_end`, `goto`, `scroll`, `ai_task`.
+`loop_start`/`loop_end`, `goto`, `scroll`, `ai_task`, `write_file`, `add_row`. N'invente pas \
+de nom de donnée dans `columns` : seulement ceux que le parcours récupère déjà.
 - Ne remplis JAMAIS la valeur d'une étape `masked: true` : garde `masked: true` et \
 ne mets pas de `value`. C'est un mot de passe, il n'a volontairement pas été enregistré.
 - Quand tu transformes une valeur fixe en variable, remplace `value` par `variable` \
@@ -199,6 +212,11 @@ RESPONSE_SCHEMA = {
                     'save_as': {'type': 'string'},
                     'attribute': {'type': 'string', 'enum': list(EXTRACT_ATTRIBUTES)},
                     'values': {'type': 'array', 'items': {'type': 'string'}},
+                    'instruction': {'type': 'string'},
+                    'filename': {'type': 'string'},
+                    'format': {'type': 'string', 'enum': list(FILE_FORMATS)},
+                    'append': {'type': 'boolean'},
+                    'columns': {'type': 'array', 'items': {'type': 'string'}},
                     # Recopié à l'identique depuis l'étape existante — le modèle
                     # ne doit jamais inventer de coordonnées (cf. prompt).
                     'position': {

@@ -34,6 +34,7 @@ export class AppComponent {
   readonly navItems: NavItem[] = [
     { path: '/',            label: 'Accueil',     abbr: 'Ac', exact: true },
     { path: '/robots',      label: 'Robots',      abbr: 'Ro' },
+    { path: '/resultats',   label: 'Résultats',   abbr: 'Ré' },
   ];
 
   @ViewChild('closeBtn') private closeBtnRef?: ElementRef<HTMLButtonElement>;

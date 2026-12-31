@@ -96,11 +96,16 @@ ROBOT_LAB_EDITOR_GROUPS = config('ROBOT_LAB_EDITOR_GROUPS', default='') or 'deve
 # famille que X-Setup-Key/SETUP_CATALOG_KEY (lab-admin/CatalogSyncView). Généré
 # automatiquement par setup2.sh s'il est absent du .env (openssl rand -hex 32).
 ENGINE_INTERNAL_KEY = config('ENGINE_INTERNAL_KEY', default='')
-# Volume partagé avec `engine/` : il y écrit les fichiers téléchargés par un
-# robot, Django les sert puis les supprime. Volume éphémère à dessein (pas
-# `external: true`) — ces fichiers sont transitoires, `storage` reste réservé au
-# stockage utilisateur persistant (cf. CLAUDE.md).
+# Volume partagé avec `engine/` : il y écrit les fichiers rapportés par un robot,
+# Django les range dans `storage` puis les en supprime. Volume éphémère à dessein
+# (pas `external: true`) : ce n'est qu'un passage (cf. CLAUDE.md).
 ROBOT_DOWNLOAD_ROOT = config('ROBOT_DOWNLOAD_ROOT', default='/downloads')
+# `storage` : les fichiers vont dans l'espace personnel de la personne, avec son jeton. Il
+# faut `robot-lab` dans `KEYCLOAK_TRUSTED_CLIENTS` de storage/.env ; sans lui, ou storage
+# éteint, un fichier reste téléchargeable directement (api/results.py).
+STORAGE_API_URL = config('STORAGE_API_URL', default='') or 'http://storage-backend:8000'
+# Pas plus que ce que storage accepte (`MAX_UPLOAD_BYTES` de storage/.env).
+ROBOT_FILE_MAX_BYTES = config('ROBOT_FILE_MAX_BYTES', default=200 * 1024 * 1024, cast=int)
 # Prefer building the public issuer from KEYCLOAK_PUBLIC_URL + KEYCLOAK_REALM
 # (so we don't introduce a separate KEYCLOAK_PUBLIC_ISSUER_URI variable).
 KEYCLOAK_PUBLIC_URL = config('KEYCLOAK_PUBLIC_URL', default=None)

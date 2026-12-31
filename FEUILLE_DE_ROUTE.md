@@ -169,6 +169,29 @@ leur donner la création de robots.
 - [ ] Ⓟ Un vrai démarrage sur Modal
 **Vérifié le :** 2026-12-30 — non déployé ; **oauth-hub à déployer avant** (l'état suit le choix Mistral/Albert). 223 tests backend, 42 tests moteur.
 
+## Lot 13 — Fichiers gardés dans Storage   ·   statut : livré
+**Objectif :** retrouver ce que les robots ont rapporté, au lieu d'un téléchargement unique et immédiat.
+**Tâches :**
+- [x] `RunFile` (migration `0012`), `api/storage_client.py`, `api/results.py` : espace personnel de la personne, avec son jeton
+- [x] Page « Résultats » : exécutions passées, télécharger, supprimer, rangement de ce qui restait
+- [x] Moteur : noms en double, adresse qui est un fichier, export préparé en plus de 15 s, arrêt pendant un téléchargement
+- [ ] Ⓟ Avant le déploiement : `robot-lab` dans `KEYCLOAK_TRUSTED_CLIENTS` de `storage/.env`, puis `up -d --no-build` de storage
+**Tests à passer avant de clore le lot :**
+- [x] `test_resultats.py` ; `engine/test/run-files.test.js`, `run.integration.test.js` (vrai Chromium)
+- [x] Banc navigateur avec la vraie image de Storage : ranger, télécharger, supprimer ; compte refusé par Storage
+**Vérifié le :** 2026-12-31 — hors service, non déployé.
+
+## Lot 14 — Fichiers écrits par le robot   ·   statut : livré
+**Objectif :** produire un fichier à une étape du parcours, avec l'IA ou à partir des données récupérées.
+**Tâches :**
+- [x] Étapes `write_file` et `add_row` (`steps.py`), connues de l'éditeur et de l'assistant ; insertion d'une étape à l'endroit voulu
+- [x] `POST /api/internal/write-file/` (`api/ai_writer.py`), payé par la personne qui lance
+- [x] `engine/run-outputs.js` : CSV lisible par un tableur, cellules jamais exécutées comme des formules
+**Tests à passer avant de clore le lot :**
+- [x] `test_fichiers_ia.py` ; `engine/test/run-outputs.test.js` ; parcours `robots.spec.ts` ; banc navigateur (IA simulée)
+- [ ] Ⓟ Un fichier écrit par un vrai modèle : qualité non éprouvée
+**Vérifié le :** 2026-12-31 — hors service, non déployé.
+
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant
 que l'ancienne tournait, `scripts/app-test.sh` : 107 tests OK, puis `up -d --no-build` ; ports
