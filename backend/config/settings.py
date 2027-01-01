@@ -81,7 +81,7 @@ KEYCLOAK_ISSUER_URI = config(
     'KEYCLOAK_ISSUER_URI',
     default='http://keycloak:8080/realms/ssolab',
 )
-KEYCLOAK_CLIENT_ID = config('KEYCLOAK_CLIENT_ID', default='swagger-ui')
+KEYCLOAK_CLIENT_ID = config('KEYCLOAK_CLIENT_ID', default='robot-lab')
 # Groupes autorisés à utiliser l'API, séparés par des virgules. Vide ⇒ toute
 # personne authentifiée sur ce client passe. Renseigné par create-app-client.sh
 # à partir de --require-group.
