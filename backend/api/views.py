@@ -339,7 +339,13 @@ class VerifyTicketView(APIView):
         if not ticket.is_valid():
             return Response({'detail': 'Ticket expiré ou déjà utilisé.'}, status=410)
 
-        ticket.consume()
+        # Consommation atomique : deux vérifications simultanées du même ticket ont pu
+        # le lire toutes deux encore valide ; une seule le consomme, l'autre est refusée.
+        consomme = EngineTicket.objects.filter(
+            pk=ticket.pk, consumed_at__isnull=True,
+        ).update(consumed_at=timezone.now())
+        if not consomme:
+            return Response({'detail': 'Ticket expiré ou déjà utilisé.'}, status=410)
         return Response({
             'robot_id': ticket.robot_id,
             'start_url': ticket.robot.start_url,
